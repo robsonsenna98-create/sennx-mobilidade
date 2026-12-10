@@ -51,12 +51,22 @@ export interface Tarifa {
   por_minuto: number;
   minimo: number;
   taxa_central_pct: number;
+  /**
+   * Taxa de espera (R$/min, configurada pela central): NÃO entra no
+   * orçamento da Eva. Fica só configurada aqui; a cobrança de espera é
+   * tratada pela central no fechamento da corrida, fora do fluxo do WhatsApp.
+   */
+  taxa_espera: number;
+  /** Acréscimo noturno em % sobre o preço calculado (22:00–05:59). 0 = sem taxa. */
+  taxa_noturna_pct: number;
 }
 
 export interface MobConfig {
   tarifa: Tarifa;
   cobertura: { cidade: string; bairros: string[] };
   whatsapp: { numero_central: string | null; instancia: string };
+  /** Quando true, a Eva não responde automaticamente (a central assume). */
+  eva_pausada: boolean;
 }
 
 const DEFAULT_TARIFA: Tarifa = {
@@ -65,9 +75,11 @@ const DEFAULT_TARIFA: Tarifa = {
   por_minuto: 0.5,
   minimo: 8.0,
   taxa_central_pct: 0,
+  taxa_espera: 0,
+  taxa_noturna_pct: 0,
 };
 
-/** Lê as linhas de mob_config (tarifa, cobertura, whatsapp). */
+/** Lê as linhas de mob_config (tarifa, cobertura, whatsapp, eva_pausada). */
 export async function getMobConfig(supabase: any): Promise<MobConfig> {
   const { data, error } = await supabase.from("mob_config").select("key, value");
   if (error) {
@@ -80,7 +92,57 @@ export async function getMobConfig(supabase: any): Promise<MobConfig> {
     tarifa: { ...DEFAULT_TARIFA, ...(byKey.tarifa ?? {}) },
     cobertura: byKey.cobertura ?? { cidade: "Marataízes/ES", bairros: [] },
     whatsapp: byKey.whatsapp ?? { numero_central: null, instancia: "sennx-mobilidade" },
+    eva_pausada: byKey.eva_pausada === true,
   };
+}
+
+/** Fuso horário da central (Marataízes/ES) para taxa noturna e lembretes. */
+export const FUSO_CENTRAL = "America/Sao_Paulo";
+
+/** Hora local (0–23) de uma data no fuso da central. */
+export function horaLocal(data: Date, timeZone = FUSO_CENTRAL): number {
+  const fmt = new Intl.DateTimeFormat("pt-BR", {
+    hour: "numeric",
+    hour12: false,
+    timeZone,
+  });
+  const h = Number(fmt.format(data));
+  return h === 24 ? 0 : h;
+}
+
+/** Horário noturno da tarifa: 22:00–05:59 no fuso da central. */
+export function isHorarioNoturno(data: Date): boolean {
+  const h = horaLocal(data);
+  return h >= 22 || h < 6;
+}
+
+/**
+ * Aplica a taxa noturna (taxa_noturna_pct %) sobre o preço calculado, se o
+ * horário da corrida cair entre 22:00 e 05:59. Retorna o preço ajustado
+ * (arredondado para 2 casas) e se houve acréscimo. Com taxa 0 ou fora do
+ * horário noturno, devolve o preço sem alteração.
+ */
+export function aplicarTaxaNoturna(
+  tarifa: Tarifa,
+  preco: number,
+  quando: Date,
+): { preco: number; noturna: boolean } {
+  const pct = Number(tarifa.taxa_noturna_pct ?? 0);
+  if (!pct || pct <= 0 || !isHorarioNoturno(quando)) {
+    return { preco, noturna: false };
+  }
+  const ajustado = Math.round(preco * (1 + pct / 100) * 100) / 100;
+  return { preco: ajustado, noturna: true };
+}
+
+/** Formata "HH:MM" de um ISO no fuso da central (para lembretes). */
+export function formatHoraLocal(iso: string, timeZone = FUSO_CENTRAL): string {
+  return new Intl.DateTimeFormat("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone,
+  }).format(new Date(iso));
 }
 
 /**

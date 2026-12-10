@@ -1,10 +1,14 @@
 // mob-driver-action — endpoint público do motorista (link com token).
 // verify_jwt = false em supabase/config.toml.
 //
-// GET ?token=<token> — dados da oferta (corrida, motorista, origem, destino,
-//   preço, status). Nunca expõe dados de outras corridas/motoristas.
+// GET ?token=<token> — dados da oferta (corrida, motorista, passageiro,
+//   origem, destino, preço, status). Nunca expõe dados de outras
+//   corridas/motoristas/passageiros: só a corrida atribuída ao token.
 // POST {token, acao} — acao aceitar|recusar chama mob_responder_despacho;
-//   acao concluir chama mob_concluir_corrida validando o motorista da oferta.
+//   acao a_caminho|cheguei|iniciada|finalizada chama
+//   mob_atualizar_status_corrida (migration 0004) validando o motorista
+//   da oferta; acao concluir chama mob_concluir_corrida validando o
+//   motorista da oferta.
 // POST {token, acao:"localizacao", lat, lng} — atualiza a posição GPS do
 //   motorista (throttle de 5s); lat/lng só são aceitos com token válido.
 
@@ -27,7 +31,7 @@ async function buscarOferta(supabase: any, token: string) {
   const { data: corrida } = await supabase
     .from("mob_corridas")
     .select(
-      "id, status, preco, distancia_km, tempo_min, origem_texto, destino_texto, origem_bairro, destino_bairro, motorista_id, aceita_at, concluida_at",
+      "id, passageiro_id, status, preco, distancia_km, tempo_min, origem_texto, destino_texto, origem_bairro, destino_bairro, origem_lat, origem_lng, motorista_id, aceita_at, concluida_at",
     )
     .eq("id", despacho.corrida_id)
     .maybeSingle();
@@ -38,7 +42,62 @@ async function buscarOferta(supabase: any, token: string) {
     .eq("id", despacho.motorista_id)
     .maybeSingle();
 
-  return { despacho, corrida, motorista };
+  // Passageiro da corrida atribuída a este token (nunca de outra corrida).
+  let passageiro: any = null;
+  if (corrida?.passageiro_id) {
+    const { data } = await supabase
+      .from("mob_passageiros")
+      .select("id, nome, telefone")
+      .eq("id", corrida.passageiro_id)
+      .maybeSingle();
+    passageiro = data ?? null;
+  }
+
+  // Campos da migration 0004 (qtd_passageiros, agendada_para, *_at).
+  // Consulta separada e tolerante: até a 0004 ser aplicada, as colunas não
+  // existem e o select falha — nesse caso os campos ficam null e a oferta
+  // continua carregando normalmente.
+  let camposNovos: Record<string, unknown> = {};
+  const { data: corridaExtra, error: erroExtra } = await supabase
+    .from("mob_corridas")
+    .select("qtd_passageiros, agendada_para, cheguei_at, a_caminho_at, em_andamento_at")
+    .eq("id", despacho.corrida_id)
+    .maybeSingle();
+  if (!erroExtra && corridaExtra) camposNovos = corridaExtra as Record<string, unknown>;
+
+  return { despacho, corrida, motorista, passageiro, camposNovos };
+}
+
+/**
+ * Ações de andamento da corrida (a_caminho, cheguei, iniciada, finalizada).
+ * Mesmo padrão de validação das ações existentes: token válido, corrida e
+ * motorista conferidos (o motorista da corrida tem que ser o do despacho).
+ * A transição em si é validada pelo RPC mob_atualizar_status_corrida
+ * (migration 0004): ação fora de ordem volta {ok:false, erro} e o
+ * motorista é avisado sem travar a página.
+ */
+async function atualizarStatusCorrida(supabase: any, token: string, acao: string) {
+  const oferta = await buscarOferta(supabase, token);
+  if (!oferta || !oferta.corrida || !oferta.motorista) {
+    return jsonResponse({ ok: false, erro: "token_invalido" }, 404);
+  }
+  // Valida que quem age é o motorista da oferta (não outro).
+  if (oferta.corrida.motorista_id !== oferta.motorista.id) {
+    return jsonResponse({ ok: false, erro: "motorista_diferente" }, 403);
+  }
+  const { data, error } = await supabase.rpc("mob_atualizar_status_corrida", {
+    p_corrida_id: oferta.corrida.id,
+    p_motorista_id: oferta.motorista.id,
+    p_acao: acao,
+  });
+  if (error) {
+    console.error("[mob-driver-action] RPC error:", error);
+    return jsonResponse({ error: error.message }, 500);
+  }
+  if (!data?.ok) {
+    return jsonResponse({ ok: false, erro: data?.erro ?? "acao_falhou", detalhe: data }, 400);
+  }
+  return jsonResponse({ ok: true, ...data });
 }
 
 serve(async (req) => {
@@ -59,7 +118,7 @@ serve(async (req) => {
       if (!oferta || !oferta.corrida || !oferta.motorista) {
         return jsonResponse({ ok: false, erro: "token_invalido" }, 404);
       }
-      const { despacho, corrida, motorista } = oferta;
+      const { despacho, corrida, motorista, passageiro, camposNovos } = oferta;
       return jsonResponse({
         ok: true,
         despacho: {
@@ -73,15 +132,25 @@ serve(async (req) => {
           status: corrida.status,
           origem: corrida.origem_texto,
           origem_bairro: corrida.origem_bairro,
+          origem_lat: corrida.origem_lat,
+          origem_lng: corrida.origem_lng,
           destino: corrida.destino_texto,
           destino_bairro: corrida.destino_bairro,
           distancia_km: corrida.distancia_km,
           tempo_min: corrida.tempo_min,
           preco: corrida.preco,
           preco_formatado: `R$ ${formatBRL(corrida.preco)}`,
+          qtd_passageiros: camposNovos.qtd_passageiros ?? null,
+          agendada_para: camposNovos.agendada_para ?? null,
+          a_caminho_at: camposNovos.a_caminho_at ?? null,
+          cheguei_at: camposNovos.cheguei_at ?? null,
+          em_andamento_at: camposNovos.em_andamento_at ?? null,
           aceita_at: corrida.aceita_at,
           concluida_at: corrida.concluida_at,
         },
+        passageiro: passageiro
+          ? { id: passageiro.id, nome: passageiro.nome, telefone: passageiro.telefone }
+          : null,
         motorista: {
           id: motorista.id,
           nome: motorista.nome,
@@ -142,26 +211,13 @@ serve(async (req) => {
         return jsonResponse({ ok: true, ...data });
       }
 
-      if (acao === "a_caminho") {
-        const oferta = await buscarOferta(supabase, token);
-        if (!oferta || !oferta.corrida || !oferta.motorista) {
-          return jsonResponse({ ok: false, erro: "token_invalido" }, 404);
-        }
-        if (oferta.corrida.status !== "aceita") {
-          return jsonResponse({ ok: false, erro: "status_invalido", status: oferta.corrida.status }, 400);
-        }
-        if (oferta.corrida.motorista_id !== oferta.motorista.id) {
-          return jsonResponse({ ok: false, erro: "motorista_diferente" }, 403);
-        }
-        const { error } = await supabase
-          .from("mob_corridas")
-          .update({ status: "a_caminho", updated_at: new Date().toISOString() })
-          .eq("id", oferta.corrida.id)
-          .eq("status", "aceita");
-        if (error) {
-          return jsonResponse({ error: error.message }, 500);
-        }
-        return jsonResponse({ ok: true, acao: "a_caminho", corrida_id: oferta.corrida.id });
+      if (
+        acao === "a_caminho" ||
+        acao === "cheguei" ||
+        acao === "iniciada" ||
+        acao === "finalizada"
+      ) {
+        return atualizarStatusCorrida(supabase, token, acao);
       }
 
       if (acao === "online" || acao === "offline") {
@@ -217,7 +273,7 @@ serve(async (req) => {
       }
 
       return jsonResponse(
-        { ok: false, erro: "acao_invalida", detalhe: "acao deve ser aceitar, recusar, concluir, a_caminho, online, offline ou localizacao" },
+        { ok: false, erro: "acao_invalida", detalhe: "acao deve ser aceitar, recusar, concluir, a_caminho, cheguei, iniciada, finalizada, online, offline ou localizacao" },
         400,
       );
     }

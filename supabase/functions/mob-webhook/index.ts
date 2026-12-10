@@ -7,6 +7,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import {
   corsHeaders,
+  enqueueMessage,
+  getMobConfig,
   getSupabaseClient,
   invokeFunction,
   jsonResponse,
@@ -149,7 +151,7 @@ serve(async (req) => {
     // 2. Conversa ativa (uma por telefone; cria se não existir).
     let { data: conversa } = await supabase
       .from("mob_conversas")
-      .select("id, estado")
+      .select("id, estado, atendimento_humano")
       .eq("telefone", telefone)
       .eq("status", "ativa")
       .maybeSingle();
@@ -157,7 +159,7 @@ serve(async (req) => {
       const { data: nova, error } = await supabase
         .from("mob_conversas")
         .insert({ passageiro_id: passageiro.id, telefone, estado: {}, status: "ativa" })
-        .select("id, estado")
+        .select("id, estado, atendimento_humano")
         .single();
       if (error) {
         console.error("[mob-webhook] Erro ao criar conversa:", error);
@@ -182,7 +184,68 @@ serve(async (req) => {
       .update({ updated_at: new Date().toISOString() })
       .eq("id", conversa.id);
 
-    // 4. Invocar o orquestrador em background (não bloqueia o webhook).
+    // 4. Pausa da Eva / atendimento humano: a mensagem de entrada já foi
+    // gravada acima, mas NÃO se invoca o orchestrator e NÃO se responde
+    // automaticamente — um atendente da central assume na Central.
+    const config = await getMobConfig(supabase);
+    const atendimentoHumano = conversa.atendimento_humano === true;
+    if (config.eva_pausada || atendimentoHumano) {
+      console.log(
+        `[mob-webhook] Sem resposta automática (conversa ${conversa.id}): eva_pausada=${config.eva_pausada}, atendimento_humano=${atendimentoHumano}`,
+      );
+      return jsonResponse({
+        success: true,
+        conversa_id: conversa.id,
+        eva_pausada: config.eva_pausada,
+        atendimento_humano: atendimentoHumano,
+      });
+    }
+
+    // 4b. Bloqueio por inadimplência (mob_config 'operacao_status',
+    // migration 0004 — valor jsonb {"status":"ativa"} ou {"status":"bloqueada"}):
+    // com a operação bloqueada, a Eva não atende novas corridas — enfileira
+    // só a resposta curta e NÃO invoca o orchestrator. Exceção: passageiro
+    // com corrida em andamento (aceita, a_caminho, cheguei ou em_andamento)
+    // continua sendo atendido normalmente (consulta de status da corrida em
+    // andamento). Sem a chave no banco, considera a operação ativa.
+    const { data: operacaoRow } = await supabase
+      .from("mob_config")
+      .select("value")
+      .eq("key", "operacao_status")
+      .maybeSingle();
+    const operacaoBloqueada = operacaoRow?.value?.status === "bloqueada";
+    if (operacaoBloqueada) {
+      const { data: corridaAtiva } = await supabase
+        .from("mob_corridas")
+        .select("id")
+        .eq("passageiro_id", passageiro.id)
+        .in("status", ["aceita", "a_caminho", "cheguei", "em_andamento"])
+        .limit(1)
+        .maybeSingle();
+      if (!corridaAtiva) {
+        const msgBloqueio =
+          "A central está temporariamente indisponível para novas corridas. Por favor, fale com o suporte da Sennx Evolutia.";
+        console.log(
+          `[mob-webhook] Operação bloqueada (conversa ${conversa.id}): resposta curta enfileirada, orchestrator não invocado.`,
+        );
+        await supabase.from("mob_mensagens").insert({
+          conversa_id: conversa.id,
+          direcao: "saida",
+          corpo: msgBloqueio,
+        });
+        await enqueueMessage(supabase, telefone, msgBloqueio, {});
+        return jsonResponse({
+          success: true,
+          conversa_id: conversa.id,
+          operacao_bloqueada: true,
+        });
+      }
+      console.log(
+        `[mob-webhook] Operação bloqueada, mas passageiro tem corrida em andamento — orchestrator invocado normalmente (conversa ${conversa.id}).`,
+      );
+    }
+
+    // 5. Invocar o orquestrador em background (não bloqueia o webhook).
     EdgeRuntime.waitUntil(
       invokeFunction("mob-orchestrator", {
         conversa_id: conversa.id,

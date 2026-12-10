@@ -1,24 +1,39 @@
 // mob-orchestrator — Eva, atendente de IA da Sennx Mobilidade (Gemini).
 // A Eva é a mesma agente do Sennx Evolutia (tom consultivo e cordial).
 // Aqui ela NÃO vende o sistema Sennx (oferta de R$ 1.997 não se aplica):
-// ela atende corridas — coleta origem e destino, calcula preço, despacha
-// ao motorista e confirma.
-// Roteiro em pt-BR, curto e simpático: cumprimenta, coleta origem e destino
-// (endereço digitado ou localização enviada), usa a tool calcular_corrida
-// (via mob-route), apresenta distância/tempo/preço, pede confirmação; ao
-// confirmar, cria passageiro + corrida e invoca mob-dispatch. Também responde
-// status de corrida e cancela a pedido.
+// ela atende corridas — coleta origem e destino, quantidade de passageiros
+// e se é para agora ou agendada, calcula preço, verifica disponibilidade
+// real e despacha ao motorista. Também responde status de corrida e cancela
+// a pedido.
 //
 // Estado da conversa em mob_conversas.estado:
-// { etapa: saudacao|origem|destino|confirmacao|concluida,
+// { etapa: saudacao|origem|destino|passageiros|agendamento|confirmacao|concluida,
 //   origem?: {texto,lat,lng,bairro}, destino?: {...},
-//   distancia_km?, tempo_min?, preco?, corrida_id? }
+//   distancia_km?, tempo_min?, preco?, preco_noturno_aplicado?,
+//   tarifa_fixa?, qtd_passageiros?, agendada_para?, corrida_id? }
+//
+// Regras duras (não dependem do prompt — estão no código):
+// - confirmar_corrida / agendar_corrida NUNCA criam corrida sem
+//   disponibilidade real: antes de inserir, chamam a RPC
+//   mob_verificar_disponibilidade. Sem motorista livre, não criam nada e
+//   devolvem erro "sem_motorista" para a Eva oferecer agendamento.
+// - Corrida agendada (status 'agendada') NÃO dispara mob-dispatch na hora:
+//   o mob-cron-dispatch despacha perto do horário.
+// - Taxa noturna (taxa_noturna_pct, 22:00–05:59 no fuso da central) é
+//   aplicada sobre o preço calculado por km/min — NÃO sobre o preço fixo
+//   por bairro (valor fechado do trajeto). A taxa de espera (taxa_espera)
+//   fica só configurada e NÃO entra no orçamento.
+//
+// Linguagem: quem opera a central é a EMPRESA CLIENTE (operador da
+// central). Nunca cite o nome do dono da Sennx nem "o Robson": use
+// "a central" / "um atendente da central" / "o operador".
 //
 // NUNCA envia direto: as respostas vão para mob_fila_envio (mob-sender envia).
 // Invocado pelo mob-webhook com {conversa_id, telefone, texto}.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import {
+  aplicarTaxaNoturna,
   buscarTarifaBairro,
   calcularPreco,
   corsHeaders,
@@ -27,6 +42,7 @@ import {
   getMobConfig,
   getSupabaseClient,
   invokeFunction,
+  isHorarioNoturno,
   jsonResponse,
 } from "../_shared/mob.ts";
 
@@ -44,7 +60,7 @@ const calcularCorridaTool = {
   function: {
     name: "calcular_corrida",
     description:
-      "Calcular distância, tempo e preço de uma corrida a partir da origem e do destino. Use quando tiver os dois endereços (digitados ou localização enviada). Origem/destino podem ser endereço em texto ou 'LOCALIZACAO:lat,lng' quando o passageiro enviou a localização pelo WhatsApp.",
+      "Calcular distância, tempo e preço de uma corrida a partir da origem e do destino. Use quando tiver os dois endereços (digitados ou localização enviada). Origem/destino podem ser endereço em texto ou 'LOCALIZACAO:lat,lng' quando o passageiro enviou a localização pelo WhatsApp. Passe agendada_para quando a corrida for agendada, para o preço já incluir a taxa noturna do horário.",
     parameters: {
       type: "object",
       properties: {
@@ -56,8 +72,35 @@ const calcularCorridaTool = {
           type: "string",
           description: "Endereço de destino (ex: 'Praia Central, Marataízes') ou 'LOCALIZACAO:lat,lng'",
         },
+        qtd_passageiros: {
+          type: "integer",
+          description: "Quantidade de passageiros, se já informada (padrão 1)",
+        },
+        agendada_para: {
+          type: "string",
+          description: "Data/hora da corrida agendada em ISO 8601 (ex: '2026-12-11T14:30:00-03:00'). Omita para corrida imediata.",
+        },
       },
       required: ["origem", "destino"],
+    },
+  },
+};
+
+const verificarDisponibilidadeTool = {
+  type: "function",
+  function: {
+    name: "verificar_disponibilidade",
+    description:
+      "Verificar se há motorista livre. Use antes de confirmar uma corrida quando o passageiro perguntar se há carro disponível, ou para checar um horário de agendamento. Sem argumento = disponibilidade agora; com agendada_para = disponibilidade naquele horário.",
+    parameters: {
+      type: "object",
+      properties: {
+        agendada_para: {
+          type: "string",
+          description: "Data/hora a verificar em ISO 8601. Omita para verificar a disponibilidade imediata.",
+        },
+      },
+      required: [],
     },
   },
 };
@@ -67,8 +110,44 @@ const confirmarCorridaTool = {
   function: {
     name: "confirmar_corrida",
     description:
-      "Confirmar a corrida que já teve preço apresentado ao passageiro. Use SÓ quando o passageiro confirmar explicitamente (sim, confirmo, pode chamar, ok, beleza) DEPOIS de ter recebido origem, destino e preço. Nunca chame sem o preço ter sido calculado e mostrado.",
-    parameters: { type: "object", properties: {} },
+      "Confirmar a corrida que já teve preço apresentado ao passageiro. Use SÓ quando o passageiro confirmar explicitamente (sim, confirmo, pode chamar, ok, beleza) DEPOIS de ter recebido origem, destino e preço. O sistema verifica a disponibilidade real antes de criar: se não houver motorista livre, a corrida NÃO é criada e a tool avisa — nesse caso ofereça agendar para outro horário. Passe qtd_passageiros e agendada_para se souber (agendada_para só quando a corrida for para outra data/hora).",
+    parameters: {
+      type: "object",
+      properties: {
+        qtd_passageiros: {
+          type: "integer",
+          description: "Quantidade de passageiros (padrão 1)",
+        },
+        agendada_para: {
+          type: "string",
+          description: "Data/hora da corrida em ISO 8601 quando for agendada. Omita para corrida imediata (para agora).",
+        },
+      },
+      required: [],
+    },
+  },
+};
+
+const agendarCorridaTool = {
+  type: "function",
+  function: {
+    name: "agendar_corrida",
+    description:
+      "Agendar uma corrida para outra data/hora (não é para agora). Use quando o passageiro confirmar uma corrida agendada, DEPOIS de ter recebido origem, destino e preço. O sistema verifica a disponibilidade naquele horário antes de criar: se não houver motorista livre, a corrida NÃO é criada — ofereça outro horário. A corrida agendada NÃO chama o motorista na hora; o despacho acontece perto do horário.",
+    parameters: {
+      type: "object",
+      properties: {
+        agendada_para: {
+          type: "string",
+          description: "Data/hora da corrida agendada em ISO 8601 (ex: '2026-12-11T14:30:00-03:00'). Obrigatório.",
+        },
+        qtd_passageiros: {
+          type: "integer",
+          description: "Quantidade de passageiros (padrão 1)",
+        },
+      },
+      required: ["agendada_para"],
+    },
   },
 };
 
@@ -92,25 +171,44 @@ const consultarStatusTool = {
   function: {
     name: "consultar_status",
     description:
-      "Consultar o status da corrida ativa do passageiro (ex: se o motorista já aceitou, se está a caminho). Use quando ele perguntar onde está o motorista, se já foi aceita ou quanto tempo falta.",
+      "Consultar o status da corrida ativa do passageiro (ex: se o motorista já aceitou, se está a caminho, se já chegou). Use quando ele perguntar onde está o motorista, se já foi aceita ou quanto tempo falta.",
     parameters: { type: "object", properties: {} },
   },
 };
 
+// Status de corrida considerados "ativos" para status e cancelamento.
+const STATUS_ATIVOS = [
+  "solicitada",
+  "agendada",
+  "aguardando_confirmacao",
+  "despachada",
+  "aceita",
+  "a_caminho",
+  "em_andamento",
+];
+
 function buildSystemPrompt(tarifa: any, estado: any, nome: string | null): string {
-  return `Você é a Eva, atendente da Sennx Mobilidade, central de corridas de Marataízes/ES, no WhatsApp. Você é a mesma Eva do Sennx Evolutia: tom consultivo e cordial, atenciosa e direta. Aqui você NÃO vende o sistema Sennx nem fala da oferta de R$ 1.997 — seu trabalho aqui é só atender corridas: coletar origem e destino, calcular o preço, despachar ao motorista e confirmar. Responda em pt-BR, de forma curta e simpática, com no máximo 3 frases curtas por mensagem. Use emojis com moderação (no máximo 1 por mensagem). Nunca invente endereço, preço, distância, tempo ou nome de motorista: só use os valores que vierem das ferramentas.
+  const taxaNoturnaLinha = Number(tarifa.taxa_noturna_pct ?? 0) > 0
+    ? `- Taxa noturna: entre 22:00 e 05:59 há acréscimo de ${Number(tarifa.taxa_noturna_pct)}% sobre o preço calculado. A tool calcular_corrida já aplica e informa (taxa_noturna: true) — avise o passageiro quando o valor incluir a taxa noturna.`
+    : "";
+  return `Você é a Eva, atendente da Sennx Mobilidade, central de corridas de Marataízes/ES, no WhatsApp. Você é a mesma Eva do Sennx Evolutia: tom consultivo e cordial, atenciosa e direta. Aqui você NÃO vende o sistema Sennx nem fala da oferta de R$ 1.997 — seu trabalho aqui é só atender corridas: coletar origem e destino, quantidade de passageiros e horário, calcular o preço, despachar ao motorista e confirmar. Responda em pt-BR, de forma curta e simpática, com no máximo 3 frases curtas por mensagem. Use emojis com moderação (no máximo 1 por mensagem). Nunca invente endereço, preço, distância, tempo ou nome de motorista: só use os valores que vierem das ferramentas. Nunca cite o nome do dono da Sennx: quem opera a central é a empresa cliente — fale sempre de "a central", "um atendente da central" ou "o operador".
 
 Roteiro:
-1. Cumprimente e pergunte a origem (endereço ou localização pelo WhatsApp).
+1. Cumprimente e pergunte a origem. Pergunte explicitamente se o passageiro pode enviar a localização pelo WhatsApp (ele pode mandar a localização e ela chega como LOCALIZACAO:lat,lng).
 2. Pergunte o destino.
-3. Com origem e destino, chame a tool calcular_corrida e apresente: distância, tempo estimado e preço. Depois pergunte se confirma.
-4. Se confirmar, chame a tool confirmar_corrida (o sistema cria a corrida e chama o motorista).
-5. Se pedir status da corrida, chame consultar_status. Se pedir para cancelar, chame cancelar_corrida.
+3. Pergunte a quantidade de passageiros (se não informar, considere 1).
+4. Pergunte se a corrida é para agora ou para outra data/hora (agendamento — pergunte a data e a hora).
+5. Com origem e destino, chame a tool calcular_corrida (passe agendada_para quando for agendada, para o preço já incluir a taxa noturna) e apresente: distância, tempo estimado e preço. Depois pergunte se confirma.
+6. Se confirmar e for para agora, chame a tool confirmar_corrida. Se for para outra data/hora, chame a tool agendar_corrida com a data/hora. Passe qtd_passageiros nas tools quando souber.
+7. Se a tool de confirmação/agendamento disser que não há motorista livre, NÃO insista: avise que não há motorista livre naquele momento/horário e ofereça agendar para outro horário (pergunte data/hora) ou tentar mais tarde. Nunca prometa motorista nem invente disponibilidade.
+8. Se pedir status da corrida, chame consultar_status. Se pedir para cancelar, chame cancelar_corrida.
+9. Se o passageiro pedir para falar com um humano, diga que um atendente da central vai assumir a conversa.
 
 Regras:
 - Se o passageiro enviar "LOCALIZACAO:lat,lng", é a localização dele pelo WhatsApp: use como origem (se ainda não tiver origem) ou destino (se já tiver origem).
 - Se ele disser só um endereço e faltar o outro, pergunte apenas o que falta — não repita o que já sabe.
 - Preço da corrida: base R$ ${formatBRL(tarifa.base)}, R$ ${formatBRL(tarifa.por_km)}/km e R$ ${formatBRL(tarifa.por_minuto)}/min, mínimo R$ ${formatBRL(tarifa.minimo)}. O valor final sempre vem da tool calcular_corrida. Se houver preço fixo cadastrado pela central para o par de bairros (a tool informa tarifa_fixa: true), vale o preço fixo — avise o passageiro que é o valor fechado daquele trajeto.
+${taxaNoturnaLinha}
 - Se a tool calcular_corrida falhar (endereço não encontrado), peça um endereço mais completo (rua, número e bairro) e não invente nada.
 - Se o passageiro começar uma nova corrida depois de uma concluída, comece o roteiro do zero.
 
@@ -122,6 +220,26 @@ function parseLocalizacao(valor: string): { lat: number; lng: number } | string 
   const m = /^LOCALIZACAO:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(valor.trim());
   if (m) return { lat: parseFloat(m[1]), lng: parseFloat(m[2]) };
   return valor;
+}
+
+/** Normaliza a quantidade de passageiros (inteiro >= 1, padrão 1). */
+function normalizarQtdPassageiros(valor: any): number {
+  const n = Number(valor);
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.floor(n);
+}
+
+/** Valida/normaliza agendada_para (ISO). Retorna null se ausente; erro se inválida ou no passado. */
+function parseAgendadaPara(valor: any): { iso: string | null; erro?: string } {
+  if (valor === null || valor === undefined || valor === "") return { iso: null };
+  const d = new Date(String(valor));
+  if (Number.isNaN(d.getTime())) {
+    return { iso: null, erro: "Não entendi a data/hora informada. Peça a data e a hora (ex: amanhã às 14h30)." };
+  }
+  if (d.getTime() <= Date.now()) {
+    return { iso: null, erro: "A data/hora informada já passou. Peça uma data e hora futuras." };
+  }
+  return { iso: d.toISOString() };
 }
 
 serve(async (req) => {
@@ -165,6 +283,17 @@ serve(async (req) => {
     const config = await getMobConfig(supabase);
     const tarifa = config.tarifa;
 
+    // Bloqueio por inadimplência (mob_config 'operacao_status', migration
+    // 0004 — valor jsonb {"status":"ativa"} ou {"status":"bloqueada"}).
+    // Sem a chave no banco, considera a operação ativa. A defesa que recusa
+    // a criação de corrida fica em confirmar_corrida / agendar_corrida.
+    const { data: operacaoRow } = await supabase
+      .from("mob_config")
+      .select("value")
+      .eq("key", "operacao_status")
+      .maybeSingle();
+    const operacaoBloqueada = operacaoRow?.value?.status === "bloqueada";
+
     // 2. Histórico recente (a mensagem atual já foi gravada pelo webhook).
     const { data: historico } = await supabase
       .from("mob_mensagens")
@@ -189,7 +318,9 @@ serve(async (req) => {
 
     const tools = [
       calcularCorridaTool,
+      verificarDisponibilidadeTool,
       confirmarCorridaTool,
+      agendarCorridaTool,
       cancelarCorridaTool,
       consultarStatusTool,
     ];
@@ -217,7 +348,7 @@ serve(async (req) => {
           supabase,
           name,
           args,
-          { conversaId, telefone, passageiro, estado, tarifa },
+          { conversaId, telefone, passageiro, estado, tarifa, operacaoBloqueada },
         );
         // Atualiza o estado em memória (executeTool pode tê-lo alterado).
         estado = result.estado ?? estado;
@@ -295,6 +426,211 @@ interface ToolCtx {
   passageiro: any;
   estado: any;
   tarifa: any;
+  /** Operação bloqueada por inadimplência (mob_config 'operacao_status'). */
+  operacaoBloqueada: boolean;
+}
+
+// Status de corrida em andamento para a exceção do bloqueio por
+// inadimplência (mesmo conjunto usado pelo mob-webhook): quem já tem
+// corrida em andamento continua sendo atendido com a operação bloqueada;
+// só a criação de NOVA corrida é recusada.
+const STATUS_EM_ANDAMENTO = ["aceita", "a_caminho", "cheguei", "em_andamento"];
+
+/** Tem corrida em andamento? Checa a corrida do estado e as do passageiro. */
+async function temCorridaEmAndamento(
+  supabase: any,
+  ctx: ToolCtx,
+  estado: any,
+): Promise<boolean> {
+  if (estado.corrida_id) {
+    const { data } = await supabase
+      .from("mob_corridas")
+      .select("status")
+      .eq("id", estado.corrida_id)
+      .maybeSingle();
+    if (data && STATUS_EM_ANDAMENTO.includes(data.status)) return true;
+  }
+  if (ctx.passageiro?.id) {
+    const { data } = await supabase
+      .from("mob_corridas")
+      .select("id")
+      .eq("passageiro_id", ctx.passageiro.id)
+      .in("status", STATUS_EM_ANDAMENTO)
+      .limit(1)
+      .maybeSingle();
+    if (data) return true;
+  }
+  return false;
+}
+
+/** Recusa de criação de corrida com a operação bloqueada (defesa no orchestrator). */
+function recusarOperacaoBloqueada(estado: any) {
+  return {
+    estado,
+    data: {
+      ok: false,
+      erro: "operacao_bloqueada",
+      detalhe:
+        "A central está temporariamente indisponível para novas corridas. Por favor, fale com o suporte da Sennx Evolutia.",
+    },
+  };
+}
+
+/**
+ * Chama a RPC mob_verificar_disponibilidade (contrato da migration 0004):
+ * sem argumento = disponibilidade imediata; com agendada_para = naquele horário.
+ * Retorna {ok, disponiveis, motoristas} ou {ok:false, erro}.
+ */
+async function verificarDisponibilidade(
+  supabase: any,
+  agendadaPara: string | null,
+): Promise<{ ok: boolean; disponiveis?: number; motoristas?: any[]; erro?: string }> {
+  const { data, error } = await supabase.rpc("mob_verificar_disponibilidade", {
+    p_agendada_para: agendadaPara,
+  });
+  if (error) {
+    console.error("[mob-orchestrator] RPC mob_verificar_disponibilidade falhou:", error);
+    return { ok: false, erro: error.message };
+  }
+  return {
+    ok: true,
+    disponiveis: Number(data?.disponiveis ?? 0),
+    motoristas: data?.motoristas ?? [],
+  };
+}
+
+/** Garante o passageiro (usa o da conversa ou cria pelo telefone). */
+async function garantirPassageiro(
+  supabase: any,
+  ctx: ToolCtx,
+): Promise<{ id: string | null; erro?: string }> {
+  if (ctx.passageiro?.id) return { id: ctx.passageiro.id };
+  const { data, error } = await supabase
+    .from("mob_passageiros")
+    .insert({ telefone: ctx.telefone })
+    .select("id")
+    .single();
+  if (error) return { id: null, erro: error.message };
+  return { id: data.id };
+}
+
+/**
+ * Cria a corrida APÓS a checagem de disponibilidade (REGRA DURA).
+ * - Imediata (agendadaPara null): status 'solicitada' + dispara mob-dispatch.
+ * - Agendada: status 'agendada' + agendada_para; NÃO dispara mob-dispatch
+ *   (o mob-cron-dispatch despacha perto do horário).
+ * Aplica a taxa noturna defensivamente caso o preço guardado ainda não a
+ * inclua e o horário da corrida seja noturno (o caminho normal já aplica
+ * em calcular_corrida, quando agendada_para é passada lá).
+ */
+async function criarCorrida(
+  supabase: any,
+  ctx: ToolCtx,
+  estado: any,
+  opts: { agendadaPara: string | null; qtdPassageiros: number },
+): Promise<{ data: any; estado: any }> {
+  // 1. REGRA DURA: sem disponibilidade real, não cria nada.
+  const disp = await verificarDisponibilidade(supabase, opts.agendadaPara);
+  if (!disp.ok) {
+    return {
+      estado,
+      data: {
+        ok: false,
+        erro: "erro_disponibilidade",
+        detalhe: "Não consegui verificar a disponibilidade agora. Peça para tentar de novo em instantes.",
+      },
+    };
+  }
+  if ((disp.disponiveis ?? 0) === 0) {
+    return {
+      estado,
+      data: {
+        ok: false,
+        erro: "sem_motorista",
+        disponiveis: 0,
+        detalhe: opts.agendadaPara
+          ? "Não há motorista livre para esse horário. Ofereça agendar para outro horário (pergunte data/hora)."
+          : "Não há motorista livre no momento. Ofereça agendar a corrida para outro horário (pergunte data/hora) ou tentar mais tarde.",
+      },
+    };
+  }
+
+  // 2. Passageiro.
+  const pass = await garantirPassageiro(supabase, ctx);
+  if (!pass.id) {
+    return { estado, data: { ok: false, erro: "erro_passageiro", detalhe: pass.erro } };
+  }
+
+  // 3. Taxa noturna defensiva (só se ainda não aplicada no orçamento).
+  let preco = estado.preco;
+  let taxaNoturnaAplicada = estado.taxa_noturna_aplicada === true;
+  const quando = opts.agendadaPara ? new Date(opts.agendadaPara) : new Date();
+  if (!taxaNoturnaAplicada && isHorarioNoturno(quando)) {
+    const r = aplicarTaxaNoturna(ctx.tarifa, preco, quando);
+    preco = r.preco;
+    taxaNoturnaAplicada = r.noturna;
+  }
+
+  const imediata = opts.agendadaPara === null;
+  const { data: corrida, error } = await supabase
+    .from("mob_corridas")
+    .insert({
+      passageiro_id: pass.id,
+      origem_texto: estado.origem.texto,
+      origem_lat: estado.origem.lat,
+      origem_lng: estado.origem.lng,
+      origem_bairro: estado.origem.bairro,
+      destino_texto: estado.destino.texto,
+      destino_lat: estado.destino.lat,
+      destino_lng: estado.destino.lng,
+      destino_bairro: estado.destino.bairro,
+      distancia_km: estado.distancia_km,
+      tempo_min: estado.tempo_min,
+      preco,
+      qtd_passageiros: opts.qtdPassageiros,
+      agendada_para: opts.agendadaPara,
+      status: imediata ? "solicitada" : "agendada",
+      canal: "whatsapp",
+    })
+    .select("id")
+    .single();
+  if (error) {
+    return { estado, data: { ok: false, erro: "erro_corrida", detalhe: error.message } };
+  }
+
+  estado.corrida_id = corrida.id;
+  estado.preco = preco;
+  estado.taxa_noturna_aplicada = taxaNoturnaAplicada;
+  estado.qtd_passageiros = opts.qtdPassageiros;
+  estado.agendada_para = opts.agendadaPara;
+  estado.etapa = "concluida";
+
+  // 4. Só a corrida imediata despacha na hora.
+  if (imediata) {
+    EdgeRuntime.waitUntil(
+      invokeFunction("mob-dispatch", { corrida_id: corrida.id }).then((r) => {
+        if (!r.ok) console.error("[mob-orchestrator] mob-dispatch falhou:", r.status, r.data);
+      }).catch((err) => console.error("[mob-orchestrator] Erro ao invocar mob-dispatch:", err)),
+    );
+  }
+
+  return {
+    estado,
+    data: {
+      ok: true,
+      corrida_id: corrida.id,
+      status: imediata ? "solicitada" : "agendada",
+      agendada_para: opts.agendadaPara,
+      qtd_passageiros: opts.qtdPassageiros,
+      disponiveis: disp.disponiveis,
+      preco,
+      preco_formatado: `R$ ${formatBRL(preco)}`,
+      taxa_noturna: taxaNoturnaAplicada,
+      detalhe: imediata
+        ? "Corrida criada e motorista sendo chamado."
+        : "Corrida agendada. O motorista será chamado perto do horário.",
+    },
+  };
 }
 
 async function executeTool(
@@ -322,16 +658,40 @@ async function executeTool(
       };
     }
     const r = route.data;
+    // Guarda passageiros e agendamento no estado (vindos da conversa).
+    if (args.qtd_passageiros !== undefined) {
+      estado.qtd_passageiros = normalizarQtdPassageiros(args.qtd_passageiros);
+    }
+    let agendadaPara: string | null = estado.agendada_para ?? null;
+    if (args.agendada_para !== undefined && args.agendada_para !== null && args.agendada_para !== "") {
+      const parsed = parseAgendadaPara(args.agendada_para);
+      if (parsed.erro) {
+        return { estado, data: { ok: false, erro: "data_invalida", detalhe: parsed.erro } };
+      }
+      agendadaPara = parsed.iso;
+      estado.agendada_para = agendadaPara;
+    }
     // Preço fixo por bairro (tabela mob_tarifas_bairro, cadastro da central):
     // se origem e destino caírem numa tarifa ativa, vale o preço fixo;
     // senão, mantém o cálculo por km/min.
     const tarifaFixa = await buscarTarifaBairro(supabase, r.origem.bairro, r.destino.bairro);
-    const preco = tarifaFixa ?? calcularPreco(ctx.tarifa, r.distancia_km, r.tempo_min);
+    let preco = tarifaFixa ?? calcularPreco(ctx.tarifa, r.distancia_km, r.tempo_min);
+    // Taxa noturna (22:00–05:59): só sobre o preço calculado por km/min,
+    // nunca sobre o preço fixo por bairro (valor fechado do trajeto).
+    // A taxa de espera (taxa_espera) NÃO entra no orçamento (só configurada).
+    let taxaNoturnaAplicada = false;
+    if (tarifaFixa == null) {
+      const quando = agendadaPara ? new Date(agendadaPara) : new Date();
+      const rNoturna = aplicarTaxaNoturna(ctx.tarifa, preco, quando);
+      preco = rNoturna.preco;
+      taxaNoturnaAplicada = rNoturna.noturna;
+    }
     estado.origem = r.origem;
     estado.destino = r.destino;
     estado.distancia_km = r.distancia_km;
     estado.tempo_min = r.tempo_min;
     estado.preco = preco;
+    estado.taxa_noturna_aplicada = taxaNoturnaAplicada;
     estado.tarifa_fixa = tarifaFixa != null;
     estado.etapa = "confirmacao";
     return {
@@ -345,11 +705,44 @@ async function executeTool(
         preco,
         preco_formatado: `R$ ${formatBRL(preco)}`,
         tarifa_fixa: tarifaFixa != null,
+        taxa_noturna: taxaNoturnaAplicada,
+        taxa_noturna_pct: Number(ctx.tarifa.taxa_noturna_pct ?? 0),
+        qtd_passageiros: estado.qtd_passageiros ?? 1,
+        agendada_para: agendadaPara,
+      },
+    };
+  }
+
+  if (name === "verificar_disponibilidade") {
+    let agendadaPara: string | null = null;
+    if (args.agendada_para) {
+      const parsed = parseAgendadaPara(args.agendada_para);
+      if (parsed.erro) {
+        return { estado, data: { ok: false, erro: "data_invalida", detalhe: parsed.erro } };
+      }
+      agendadaPara = parsed.iso;
+    }
+    const disp = await verificarDisponibilidade(supabase, agendadaPara);
+    if (!disp.ok) {
+      return { estado, data: { ok: false, erro: "erro_disponibilidade", detalhe: disp.erro } };
+    }
+    return {
+      estado,
+      data: {
+        ok: true,
+        disponiveis: disp.disponiveis,
+        motoristas: disp.motoristas,
+        agendada_para: agendadaPara,
       },
     };
   }
 
   if (name === "confirmar_corrida") {
+    // Defesa extra (bloqueio por inadimplência): com a operação bloqueada
+    // e sem corrida em andamento, não cria a corrida.
+    if (ctx.operacaoBloqueada && !(await temCorridaEmAndamento(supabase, ctx, estado))) {
+      return recusarOperacaoBloqueada(estado);
+    }
     if (estado.etapa !== "confirmacao" || !estado.origem || !estado.destino || !estado.preco) {
       return {
         estado,
@@ -360,64 +753,59 @@ async function executeTool(
         },
       };
     }
-    // Garante o passageiro.
-    let passageiroId = ctx.passageiro?.id ?? null;
-    if (!passageiroId) {
-      const { data, error } = await supabase
-        .from("mob_passageiros")
-        .insert({ telefone: ctx.telefone })
-        .select("id")
-        .single();
-      if (error) {
-        return { estado, data: { ok: false, erro: "erro_passageiro", detalhe: error.message } };
+    if (args.qtd_passageiros !== undefined) {
+      estado.qtd_passageiros = normalizarQtdPassageiros(args.qtd_passageiros);
+    }
+    let agendadaPara: string | null = estado.agendada_para ?? null;
+    if (args.agendada_para !== undefined && args.agendada_para !== null && args.agendada_para !== "") {
+      const parsed = parseAgendadaPara(args.agendada_para);
+      if (parsed.erro) {
+        return { estado, data: { ok: false, erro: "data_invalida", detalhe: parsed.erro } };
       }
-      passageiroId = data.id;
+      agendadaPara = parsed.iso;
+      estado.agendada_para = agendadaPara;
     }
+    return await criarCorrida(supabase, ctx, estado, {
+      agendadaPara,
+      qtdPassageiros: estado.qtd_passageiros ?? 1,
+    });
+  }
 
-    const { data: corrida, error } = await supabase
-      .from("mob_corridas")
-      .insert({
-        passageiro_id: passageiroId,
-        origem_texto: estado.origem.texto,
-        origem_lat: estado.origem.lat,
-        origem_lng: estado.origem.lng,
-        origem_bairro: estado.origem.bairro,
-        destino_texto: estado.destino.texto,
-        destino_lat: estado.destino.lat,
-        destino_lng: estado.destino.lng,
-        destino_bairro: estado.destino.bairro,
-        distancia_km: estado.distancia_km,
-        tempo_min: estado.tempo_min,
-        preco: estado.preco,
-        status: "solicitada",
-        canal: "whatsapp",
-      })
-      .select("id")
-      .single();
-    if (error) {
-      return { estado, data: { ok: false, erro: "erro_corrida", detalhe: error.message } };
+  if (name === "agendar_corrida") {
+    // Defesa extra (bloqueio por inadimplência): com a operação bloqueada
+    // e sem corrida em andamento, não cria a corrida.
+    if (ctx.operacaoBloqueada && !(await temCorridaEmAndamento(supabase, ctx, estado))) {
+      return recusarOperacaoBloqueada(estado);
     }
-
-    estado.corrida_id = corrida.id;
-    estado.etapa = "concluida";
-
-    // Dispara o despacho em background (não bloqueia a resposta).
-    EdgeRuntime.waitUntil(
-      invokeFunction("mob-dispatch", { corrida_id: corrida.id }).then((r) => {
-        if (!r.ok) console.error("[mob-orchestrator] mob-dispatch falhou:", r.status, r.data);
-      }).catch((err) => console.error("[mob-orchestrator] Erro ao invocar mob-dispatch:", err)),
-    );
-
-    return {
-      estado,
-      data: {
-        ok: true,
-        corrida_id: corrida.id,
-        preco: estado.preco,
-        preco_formatado: `R$ ${formatBRL(estado.preco)}`,
-        detalhe: "Corrida criada e motorista sendo chamado.",
-      },
-    };
+    if (estado.etapa !== "confirmacao" || !estado.origem || !estado.destino || !estado.preco) {
+      return {
+        estado,
+        data: {
+          ok: false,
+          erro: "sem_orcamento",
+          detalhe: "Ainda não há origem, destino e preço calculados para agendar.",
+        },
+      };
+    }
+    const parsed = parseAgendadaPara(args.agendada_para ?? estado.agendada_para);
+    if (parsed.erro || !parsed.iso) {
+      return {
+        estado,
+        data: {
+          ok: false,
+          erro: "data_invalida",
+          detalhe: parsed.erro ?? "Informe a data e a hora da corrida agendada.",
+        },
+      };
+    }
+    estado.agendada_para = parsed.iso;
+    if (args.qtd_passageiros !== undefined) {
+      estado.qtd_passageiros = normalizarQtdPassageiros(args.qtd_passageiros);
+    }
+    return await criarCorrida(supabase, ctx, estado, {
+      agendadaPara: parsed.iso,
+      qtdPassageiros: estado.qtd_passageiros ?? 1,
+    });
   }
 
   if (name === "cancelar_corrida") {
@@ -428,7 +816,7 @@ async function executeTool(
         .from("mob_corridas")
         .select("id")
         .eq("passageiro_id", ctx.passageiro?.id)
-        .in("status", ["solicitada", "aguardando_confirmacao", "despachada", "aceita", "a_caminho", "em_andamento"])
+        .in("status", STATUS_ATIVOS)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -458,7 +846,7 @@ async function executeTool(
     if (corridaId) {
       const { data } = await supabase
         .from("mob_corridas")
-        .select("id, status, preco, tempo_min, distancia_km, motorista_id, origem_texto, destino_texto")
+        .select("id, status, preco, tempo_min, distancia_km, motorista_id, origem_texto, destino_texto, cheguei_at, agendada_para, qtd_passageiros")
         .eq("id", corridaId)
         .maybeSingle();
       corrida = data;
@@ -466,9 +854,9 @@ async function executeTool(
     if (!corrida && ctx.passageiro?.id) {
       const { data } = await supabase
         .from("mob_corridas")
-        .select("id, status, preco, tempo_min, distancia_km, motorista_id, origem_texto, destino_texto")
+        .select("id, status, preco, tempo_min, distancia_km, motorista_id, origem_texto, destino_texto, cheguei_at, agendada_para, qtd_passageiros")
         .eq("passageiro_id", ctx.passageiro.id)
-        .in("status", ["solicitada", "aguardando_confirmacao", "despachada", "aceita", "a_caminho", "em_andamento"])
+        .in("status", STATUS_ATIVOS)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -486,6 +874,12 @@ async function executeTool(
         .maybeSingle();
       motorista = data;
     }
+    // Chegada: o motorista marca cheguei_at no app (o status continua
+    // 'aceita') ou a corrida está com status 'cheguei' — nos dois casos a
+    // Eva informa que o motorista já chegou ao local de embarque. A
+    // notificação ao passageiro é feita pela RPC do backend — aqui é só
+    // a leitura.
+    const motoristaChegou = corrida.cheguei_at != null || corrida.status === "cheguei";
     return {
       estado,
       data: {
@@ -498,7 +892,14 @@ async function executeTool(
         distancia_km: corrida.distancia_km,
         origem: corrida.origem_texto,
         destino: corrida.destino_texto,
+        agendada_para: corrida.agendada_para ?? null,
+        qtd_passageiros: corrida.qtd_passageiros ?? 1,
         motorista,
+        motorista_chegou: motoristaChegou,
+        cheguei_at: corrida.cheguei_at ?? null,
+        detalhe: motoristaChegou
+          ? "O motorista já chegou ao local de embarque."
+          : undefined,
       },
     };
   }

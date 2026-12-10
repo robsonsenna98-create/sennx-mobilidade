@@ -4,10 +4,20 @@ export type CorridaStatus =
   | 'despachada'
   | 'aceita'
   | 'a_caminho'
+  | 'cheguei'
   | 'em_andamento'
   | 'concluida'
   | 'cancelada'
-  | 'sem_motorista';
+  | 'sem_motorista'
+  | 'agendada';
+
+/** Corridas em andamento (motorista já aceitou e ainda não concluiu). */
+export const STATUS_CORRIDA_ATIVA: CorridaStatus[] = [
+  'aceita',
+  'a_caminho',
+  'cheguei',
+  'em_andamento',
+];
 
 export const STATUS_CORRIDA: Record<string, string> = {
   solicitada: 'Solicitada',
@@ -15,10 +25,12 @@ export const STATUS_CORRIDA: Record<string, string> = {
   despachada: 'Despachada',
   aceita: 'Aceita',
   a_caminho: 'A caminho',
+  cheguei: 'Chegou ao local',
   em_andamento: 'Em andamento',
   concluida: 'Concluída',
   cancelada: 'Cancelada',
   sem_motorista: 'Sem motorista',
+  agendada: 'Agendada',
 };
 
 export const STATUS_BADGE: Record<string, string> = {
@@ -27,10 +39,12 @@ export const STATUS_BADGE: Record<string, string> = {
   despachada: 'bg-sky-100 text-sky-800',
   aceita: 'bg-teal-100 text-teal-800',
   a_caminho: 'bg-teal-100 text-teal-800',
+  cheguei: 'bg-teal-100 text-teal-800',
   em_andamento: 'bg-teal-100 text-teal-800',
   concluida: 'bg-emerald-100 text-emerald-800',
   cancelada: 'bg-red-100 text-red-800',
   sem_motorista: 'bg-red-100 text-red-800',
+  agendada: 'bg-violet-100 text-violet-800',
 };
 
 export function statusLabel(status: string | null | undefined): string {
@@ -41,6 +55,26 @@ export function statusLabel(status: string | null | undefined): string {
 export function statusBadge(status: string | null | undefined): string {
   if (!status) return 'bg-muted text-muted-foreground';
   return STATUS_BADGE[status] ?? 'bg-muted text-muted-foreground';
+}
+
+/**
+ * Status da operação (mob_config 'operacao_status', valor jsonb
+ * {"status":"ativa"} ou {"status":"bloqueada"}). A decisão de bloquear
+ * vem da Sennx Evolutia (financeiro); a Central só reflete o valor.
+ */
+export type OperacaoStatus = 'ativa' | 'bloqueada';
+
+export const OPERACAO_STATUS_LABEL: Record<OperacaoStatus, string> = {
+  ativa: 'Ativa',
+  bloqueada: 'Bloqueada por inadimplência',
+};
+
+/** Lê o valor jsonb da chave 'operacao_status'. Sem registro, a operação é ativa. */
+export function lerStatusOperacao(value: unknown): OperacaoStatus {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    if ((value as { status?: unknown }).status === 'bloqueada') return 'bloqueada';
+  }
+  return 'ativa';
 }
 
 export interface PassageiroResumo {
@@ -82,6 +116,13 @@ export interface Corrida {
   aceita_at: string | null;
   concluida_at: string | null;
   cancelada_at: string | null;
+  qtd_passageiros: number | null;
+  agendada_para: string | null;
+  cheguei_at: string | null;
+  a_caminho_at: string | null;
+  em_andamento_at: string | null;
+  lembrete_60_enviado: boolean | null;
+  lembrete_15_enviado: boolean | null;
   mob_passageiros?: PassageiroResumo | null;
   mob_motoristas?: MotoristaResumo | null;
 }
@@ -122,6 +163,8 @@ export interface Tarifa {
   por_minuto: number;
   minimo: number;
   taxa_central_pct: number;
+  taxa_espera: number;
+  taxa_noturna_pct: number;
 }
 
 export interface Cobertura {
@@ -136,5 +179,58 @@ export interface TarifaBairro {
   destino_bairro: string;
   preco_fixo: number;
   ativa: boolean;
+  created_at: string;
+}
+
+export type DespesaCategoria = 'combustivel' | 'manutencao' | 'outros';
+
+export const DESPESA_CATEGORIAS: Record<DespesaCategoria, string> = {
+  combustivel: 'Combustível',
+  manutencao: 'Manutenção',
+  outros: 'Outros',
+};
+
+/** Despesa de veículo (migration 0004, tabela mob_despesas_veiculo). */
+export interface DespesaVeiculo {
+  id: string;
+  motorista_id: string;
+  categoria: DespesaCategoria;
+  descricao: string | null;
+  valor: number;
+  data: string;
+  created_at: string;
+  mob_motoristas?: { nome: string | null } | null;
+}
+
+/** Pagamento de corrida (migration 0001, tabela mob_pagamentos). */
+export interface Pagamento {
+  id: string;
+  corrida_id: string;
+  valor: number;
+  meio: string | null;
+  status: 'pendente' | 'pago';
+  recebedor: string | null;
+  created_at: string;
+  pago_at: string | null;
+}
+
+/** Conversa de WhatsApp com passageiro (migration 0001 + 0004, tabela mob_conversas). */
+export interface Conversa {
+  id: string;
+  passageiro_id: string | null;
+  telefone: string;
+  estado: Record<string, unknown>;
+  status: string;
+  atendimento_humano: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Mensagem de uma conversa (migration 0001, tabela mob_mensagens). */
+export interface MensagemConversa {
+  id: string;
+  conversa_id: string;
+  direcao: 'entrada' | 'saida';
+  corpo: string;
   created_at: string;
 }

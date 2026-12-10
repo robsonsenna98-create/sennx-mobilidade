@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
+  CalendarClock,
   CarTaxiFront,
   Check,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   Route,
   ThumbsDown,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import { cn, formatBRL, formatDateTime } from '../lib/utils';
@@ -26,6 +28,8 @@ interface Oferta {
   motoristaId: string | null;
   origem: string;
   origemBairro: string | null;
+  origemLat: number | null;
+  origemLng: number | null;
   destino: string;
   destinoBairro: string | null;
   distanciaKm: number | null;
@@ -33,11 +37,23 @@ interface Oferta {
   preco: number | null;
   passageiroNome: string | null;
   passageiroTelefone: string | null;
+  qtdPassageiros: number | null;
+  agendadaPara: string | null;
   statusCorrida: string | null;
   statusDespacho: string | null;
   motoristaNome: string | null;
   carro: string | null;
   criadoEm: string | null;
+}
+
+function rotuloStatusCorrida(status: string | null): string {
+  if (!status) return '—';
+  return statusLabel(status);
+}
+
+function badgeStatusCorrida(status: string | null): string {
+  if (!status) return 'bg-muted text-muted-foreground';
+  return statusBadge(status);
 }
 
 function traduzErroOferta(erro: string | undefined, statusDespacho?: string | null): string {
@@ -50,6 +66,13 @@ function traduzErroOferta(erro: string | undefined, statusDespacho?: string | nu
       return 'Esta corrida já foi atendida por outro motorista.';
     case 'acao_invalida':
       return 'Ação inválida.';
+    case 'transicao_invalida':
+    case 'status_invalido':
+      return 'Esta ação não vale para o status atual da corrida. Atualize a página e use o botão indicado para o andamento atual.';
+    case 'motorista_diferente':
+      return 'Esta oferta pertence a outro motorista.';
+    case 'acao_falhou':
+      return 'A ação não foi aceita pela central. Tente novamente.';
     default:
       if (statusDespacho === 'aceito') return 'Esta oferta já foi aceita.';
       if (statusDespacho === 'recusado') return 'Esta oferta já foi recusada.';
@@ -70,6 +93,8 @@ function normalizarOferta(data: Record<string, unknown>): Oferta {
       nome(motorista.id ?? corrida.motorista_id ?? data.motorista_id) ?? null,
     origem: nome(corrida.origem_texto ?? corrida.origem) ?? 'Origem não informada',
     origemBairro: nome(corrida.origem_bairro) ?? null,
+    origemLat: num(corrida.origem_lat),
+    origemLng: num(corrida.origem_lng),
     destino: nome(corrida.destino_texto ?? corrida.destino) ?? 'Destino não informado',
     destinoBairro: nome(corrida.destino_bairro) ?? null,
     distanciaKm: num(corrida.distancia_km ?? data.distancia_km),
@@ -79,6 +104,8 @@ function normalizarOferta(data: Record<string, unknown>): Oferta {
       nome(passageiro.nome ?? corrida.passageiro_nome ?? data.passageiro_nome) ?? null,
     passageiroTelefone:
       nome(passageiro.telefone ?? corrida.passageiro_telefone) ?? null,
+    qtdPassageiros: num(corrida.qtd_passageiros),
+    agendadaPara: nome(corrida.agendada_para) ?? null,
     statusCorrida: nome(corrida.status ?? data.status_corrida) ?? null,
     statusDespacho: nome(data.status ?? corrida.status_despacho) ?? null,
     motoristaNome: nome(motorista.nome) ?? null,
@@ -99,7 +126,7 @@ export default function Motorista() {
   const [erro, setErro] = useState<string | null>(null);
   const [acaoEmAndamento, setAcaoEmAndamento] = useState<string | null>(null);
   const [mensagemAcao, setMensagemAcao] = useState<string | null>(null);
-  const [aCaminho, setACaminho] = useState(false);
+  const [erroAcao, setErroAcao] = useState<string | null>(null);
   const [online, setOnline] = useState(true);
   const [gpsStatus, setGpsStatus] = useState<
     'inativo' | 'ativo' | 'sem-permissao' | 'indisponivel'
@@ -214,9 +241,12 @@ export default function Motorista() {
     carregarOferta();
   }, [carregarOferta]);
 
-  async function chamarAcao(acao: string): Promise<{ ok: boolean; erro?: string }> {
+  async function chamarAcao(
+    acao: string,
+  ): Promise<{ ok: boolean; erro?: string; status?: string }> {
     setAcaoEmAndamento(acao);
     setMensagemAcao(null);
+    setErroAcao(null);
     try {
       const resp = await fetch(DRIVER_ACTION_URL, {
         method: 'POST',
@@ -233,7 +263,10 @@ export default function Motorista() {
               : 'A ação não foi aceita.',
         };
       }
-      return { ok: true };
+      return {
+        ok: true,
+        status: typeof data.status === 'string' ? data.status : undefined,
+      };
     } catch {
       return { ok: false, erro: 'Falha de conexão. Tente novamente.' };
     } finally {
@@ -263,24 +296,28 @@ export default function Motorista() {
     }
   }
 
-  async function chegarAoEmbarque() {
-    // Ação 'a_caminho' é opcional no servidor: se ele não aceitar, é só visual.
-    const r = await chamarAcao('a_caminho');
-    setACaminho(true);
-    setMensagemAcao(
-      r.ok
-        ? 'Você está a caminho do embarque. O passageiro foi avisado.'
-        : 'Você está a caminho do embarque. (A central não confirmou o status — siga para o embarque.)',
-    );
-  }
-
-  async function concluir() {
-    if (!window.confirm('Concluir esta corrida? O pagamento via Pix será registrado.')) return;
-    const r = await chamarAcao('concluir');
+  /**
+   * Botões de andamento (a_caminho, cheguei, iniciada, finalizada).
+   * Em caso de sucesso, a tela passa a mostrar o novo status devolvido pelo
+   * servidor; em caso de erro (ex.: ação fora de ordem, recusada pelo
+   * servidor), a mensagem aparece sem travar a página e o botão correto
+   * continua visível, porque o status não muda.
+   */
+  async function executarAndamento(
+    acao: 'a_caminho' | 'cheguei' | 'iniciada' | 'finalizada',
+    mensagemOk: string,
+  ) {
+    const r = await chamarAcao(acao);
     if (r.ok) {
-      setFase('concluida');
+      if (r.status) {
+        setOferta((o) => (o ? { ...o, statusCorrida: r.status ?? null } : o));
+      } else {
+        await carregarOferta();
+      }
+      setMensagemAcao(mensagemOk);
+      if (acao === 'finalizada') setFase('concluida');
     } else {
-      setMensagemAcao(r.erro ?? 'Não foi possível concluir a corrida.');
+      setErroAcao(r.erro ?? 'Não foi possível executar esta ação.');
     }
   }
 
@@ -296,6 +333,24 @@ export default function Motorista() {
       );
     }
   }
+
+  // Botões de andamento conforme o status atual da corrida. O servidor é a
+  // autoridade da ordem: se recusar, a página mostra o erro e o botão
+  // correto continua visível (o status não muda).
+  const statusCorrida = oferta?.statusCorrida ?? null;
+  const mostrarACaminho = statusCorrida === 'aceita';
+  const mostrarCheguei = statusCorrida === 'a_caminho';
+  const mostrarIniciada =
+    statusCorrida === 'aceita' || statusCorrida === 'a_caminho' || statusCorrida === 'cheguei';
+  const mostrarFinalizada = statusCorrida === 'em_andamento';
+  const bannerAndamento =
+    statusCorrida === 'a_caminho'
+      ? 'Você está a caminho do embarque'
+      : statusCorrida === 'cheguei'
+        ? 'Você chegou ao local de embarque'
+        : statusCorrida === 'em_andamento'
+          ? 'Viagem em andamento'
+          : 'Corrida aceita — dirija-se ao embarque';
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
@@ -360,10 +415,10 @@ export default function Motorista() {
               <span
                 className={cn(
                   'rounded-full px-2 py-0.5 text-xs font-medium',
-                  statusBadge(oferta.statusCorrida ?? 'despachada'),
+                  badgeStatusCorrida(oferta.statusCorrida ?? 'despachada'),
                 )}
               >
-                {statusLabel(oferta.statusCorrida ?? 'despachada')}
+                {rotuloStatusCorrida(oferta.statusCorrida ?? 'despachada')}
               </span>
               {oferta.criadoEm && (
                 <span className="text-xs text-muted-foreground">
@@ -413,6 +468,36 @@ export default function Motorista() {
                 <Phone className="h-4 w-4 shrink-0 text-muted-foreground" />
                 <span>Contato: {maskTelefone(oferta.passageiroTelefone)}</span>
               </p>
+              <p className="flex items-center gap-2 text-sm">
+                <CalendarClock className="h-4 w-4 shrink-0 text-muted-foreground" />
+                <span>
+                  Horário:{' '}
+                  <strong>
+                    {oferta.agendadaPara ? formatDateTime(oferta.agendadaPara) : 'Agora'}
+                  </strong>
+                </span>
+              </p>
+              {oferta.qtdPassageiros != null && (
+                <p className="flex items-center gap-2 text-sm">
+                  <Users className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <span>
+                    Passageiros: <strong>{oferta.qtdPassageiros}</strong>
+                  </span>
+                </p>
+              )}
+              {oferta.origemLat != null && oferta.origemLng != null && (
+                <p className="flex items-center gap-2 text-sm">
+                  <Navigation className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <a
+                    href={`https://www.google.com/maps?q=${oferta.origemLat},${oferta.origemLng}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-medium text-primary underline"
+                  >
+                    Ver localização compartilhada pelo passageiro no mapa
+                  </a>
+                </p>
+              )}
             </div>
 
             <div className="mt-5 rounded-xl bg-accent/60 p-4 text-center">
@@ -428,6 +513,13 @@ export default function Motorista() {
               <div className="mt-4 flex items-start gap-2 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
                 <Check className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>{mensagemAcao}</span>
+              </div>
+            )}
+
+            {erroAcao && (
+              <div className="mt-4 flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{erroAcao}</span>
               </div>
             )}
 
@@ -489,14 +581,18 @@ export default function Motorista() {
             {fase === 'aceita' && (
               <div className="mt-5 space-y-3">
                 <p className="rounded-md bg-teal-50 px-3 py-2 text-center text-sm font-medium text-teal-800">
-                  Corrida aceita — dirija-se ao embarque
-                  {aCaminho ? ' · você está a caminho' : ''}.
+                  {bannerAndamento}
                 </p>
-                {!aCaminho && (
+                {mostrarACaminho && (
                   <button
                     type="button"
                     disabled={acaoEmAndamento !== null}
-                    onClick={chegarAoEmbarque}
+                    onClick={() =>
+                      executarAndamento(
+                        'a_caminho',
+                        'Você está a caminho do embarque. O passageiro foi avisado.',
+                      )
+                    }
                     className="flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
                   >
                     {acaoEmAndamento === 'a_caminho' ? (
@@ -504,22 +600,72 @@ export default function Motorista() {
                     ) : (
                       <Navigation className="h-4 w-4" />
                     )}
-                    Cheguei ao embarque
+                    A caminho
                   </button>
                 )}
-                <button
-                  type="button"
-                  disabled={acaoEmAndamento !== null}
-                  onClick={concluir}
-                  className="flex w-full items-center justify-center gap-2 rounded-md bg-emerald-600 px-4 py-3 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-60"
-                >
-                  {acaoEmAndamento === 'concluir' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="h-4 w-4" />
-                  )}
-                  Concluir corrida
-                </button>
+                {mostrarCheguei && (
+                  <button
+                    type="button"
+                    disabled={acaoEmAndamento !== null}
+                    onClick={() =>
+                      executarAndamento(
+                        'cheguei',
+                        'Você chegou ao local de embarque. O passageiro foi avisado.',
+                      )
+                    }
+                    className="flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                  >
+                    {acaoEmAndamento === 'cheguei' ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <MapPin className="h-4 w-4" />
+                    )}
+                    Cheguei ao local
+                  </button>
+                )}
+                {mostrarIniciada && (
+                  <button
+                    type="button"
+                    disabled={acaoEmAndamento !== null}
+                    onClick={() =>
+                      executarAndamento('iniciada', 'Viagem iniciada. Boa viagem!')
+                    }
+                    className="flex w-full items-center justify-center gap-2 rounded-md bg-teal-600 px-4 py-3 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-60"
+                  >
+                    {acaoEmAndamento === 'iniciada' ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CarTaxiFront className="h-4 w-4" />
+                    )}
+                    Viagem iniciada
+                  </button>
+                )}
+                {mostrarFinalizada && (
+                  <button
+                    type="button"
+                    disabled={acaoEmAndamento !== null}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          'Finalizar esta viagem? O pagamento via Pix será registrado.',
+                        )
+                      ) {
+                        void executarAndamento(
+                          'finalizada',
+                          'Viagem finalizada! Valor registrado para pagamento via Pix.',
+                        );
+                      }
+                    }}
+                    className="flex w-full items-center justify-center gap-2 rounded-md bg-emerald-600 px-4 py-3 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    {acaoEmAndamento === 'finalizada' ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4" />
+                    )}
+                    Viagem finalizada
+                  </button>
+                )}
 
                 <div className="flex items-center justify-between rounded-md border border-input px-3 py-2">
                   <span className="text-sm font-medium">

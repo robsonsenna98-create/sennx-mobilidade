@@ -192,3 +192,190 @@ Pedido do Robson: dentro do acesso do cliente, a central cadastra os motoristas 
 1. Aplicar a migration 0003 no SQL Editor do projeto Supabase sennx-evolutia (depois da 0002).
 2. Deploy do `mob-orchestrator` (alterado) no mesmo projeto.
 3. Teste real: cadastrar uma tarifa por bairro na Central, pedir uma corrida naquele trajeto pelo WhatsApp e confirmar que a Eva cobra o preço fixo; cadastrar um motorista na Central e confirmar que ele recebe a oferta no WhatsApp dele.
+
+---
+
+## 8. Fase final do MVP (construída e validada em 2026-12-10)
+
+Fecha os gaps listados na especificação: botões de andamento do motorista,
+quantidade de passageiros, agendamento com lembretes, checagem de
+disponibilidade antes de confirmar, trava de concorrência, financeiro
+completo, controles do admin (pausar Eva, assumir conversa, redistribuir) e
+documentação/treinamento (ver `GUIA-USO.md`).
+
+### Correção de modelo (decisão de 2026-12-10)
+
+A Sennx Mobilidade é um **produto para vender a uma empresa cliente** — não
+é frota do Robson. Quem opera a Central, cadastra motoristas, define preços
+e usa os controles é a **empresa cliente**, dentro do acesso dela. O
+"Robson" escrito na especificação (`ESPECIFICACAO-CONTRATACAO.md`) é o
+papel do cliente (dono da frota / operador). A Sennx Mobilidade só faz a
+manutenção do app; a Sennx Evolutia é a responsável financeira e bloqueia o
+cliente quando ele não paga (ver abaixo). O guia de uso (`GUIA-USO.md`) é
+escrito para a empresa cliente e não menciona o Robson como operador.
+
+### O que foi fechado nesta fase
+
+- **Migration `supabase/migrations/0004_fase_final.sql` — escrita, NÃO
+  aplicada** (aplicar no SQL Editor depois da 0003; é reaplicável).
+  - `mob_corridas`: 7 colunas novas — `qtd_passageiros` (default 1),
+    `agendada_para`, `cheguei_at`, `a_caminho_at`, `em_andamento_at`,
+    `lembrete_60_enviado`, `lembrete_15_enviado`; status novos **'agendada'**
+    e **'cheguei'** no check (lista completa: solicitada,
+    aguardando_confirmacao, despachada, aceita, a_caminho, cheguei,
+    em_andamento, concluida, cancelada, sem_motorista, agendada).
+  - Nova tabela `mob_despesas_veiculo` (combustivel, manutencao, outros;
+    valor > 0; RLS + grants no padrão das migrations anteriores).
+  - `mob_conversas.atendimento_humano` (pausa da Eva por conversa).
+  - `mob_config`: seeds `eva_pausada=false`, `operacao_status={"status":
+    "ativa"}`, e fusão de `taxa_espera=0` e `taxa_noturna_pct=0` na tarifa
+    existente (sem apagar as chaves atuais).
+  - 5 RPCs: `mob_verificar_disponibilidade` (nova),
+    `mob_despachar_corrida` (reescrita — rodízio), `mob_responder_despacho`
+    (reescrita — aceitar expira ofertas do motorista em outras corridas),
+    `mob_atualizar_status_corrida` (nova — a_caminho/cheguei/iniciada/
+    finalizada, 'cheguei' é status real e avisa o passageiro),
+    `mob_redistribuir_corrida` (nova — para motorista específico ou próximo
+    livre; recusa concluída/cancelada e operação bloqueada).
+- **Eva (`mob-orchestrator`, `mob-webhook`, `mob-cron-dispatch`,
+  `_shared/mob.ts`):** coleta `qtd_passageiros`; agendamento
+  (data/hora, status 'agendada', sem despacho na hora); **verifica
+  disponibilidade real antes de confirmar** (RPC
+  `mob_verificar_disponibilidade`, imediata ou no horário agendado — sem
+  motorista livre, não cria a corrida); taxa noturna (`taxa_noturna_pct`,
+  22:00–05:59 no fuso da central, aplicada no preço e avisada ao passageiro);
+  `mob-webhook` pausa a Eva (global `eva_pausada` ou `atendimento_humano`
+  por conversa) e aplica o bloqueio da operação (não atende novas corridas,
+  exceto passageiro com corrida em andamento); `mob-cron-dispatch` expira
+  despachos, despacha agendadas perto do horário, envia lembretes ~60 e
+  ~15 min antes e retenta corridas 'sem_motorista' recentes.
+- **Central (`src/pages/Central.tsx`, 3379 linhas, e `src/lib/mob.ts`):**
+  Dashboard alinhado ao **mockup aprovado** (cards Corridas hoje / Receita
+  hoje / Motoristas online, Corridas Recentes, tabela de Motoristas, Preços
+  por bairro, Mapa ao vivo); aba **Financeiro** (receita hoje/7 dias/mês,
+  receita por motorista, receita por corrida, despesas de veículos, lucro
+  líquido = receita − despesas − valores aos motoristas); aba **Controles**
+  (pausar/retomar Eva, conversas do WhatsApp, assumir atendimento,
+  bloquear motorista); aba **Agendamentos** (lista + alertas de conflito de
+  horários); **Configurações com status da operação** (ativa/bloqueada) e
+  preços por bairro; status 'cheguei' tratado (rótulo "Chegou ao local").
+- **Motorista (`src/pages/Motorista.tsx` + `mob-driver-action`):** botões
+  **A caminho / Cheguei ao local / Viagem iniciada / Viagem finalizada**
+  (só aparecem quando a transição é válida), via RPC
+  `mob_atualizar_status_corrida`; aceitar/recusar via
+  `mob_responder_despacho`; concluir via `mob_concluir_corrida`.
+
+### Regra do rodízio (despacho)
+
+O despacho **não** vai sempre para o motorista mais próximo. Ordem de
+escolha em `mob_despachar_corrida`:
+
+1. Menos corridas do motorista nos últimos 30 dias (aceita / a_caminho /
+   cheguei / em_andamento / concluida);
+2. Há mais tempo desde a última corrida aceita (quem nunca recebeu vem
+   primeiro — NULLS FIRST);
+3. Só como desempate: distância por GPS (haversine, GPS recente < 10 min)
+   e depois bairro_base.
+
+Trava de concorrência mantida: motorista com corrida ativa (aceita /
+a_caminho / **cheguei** / em_andamento) não recebe outra; duas corridas
+simultâneas vão para dois motoristas diferentes. Motorista com corrida
+'agendada' conflitante (±60 min) também é excluído.
+
+### Modelo de bloqueio (inadimplência)
+
+- A decisão e a contagem (7 dias de carência após o vencimento) são da
+  **Sennx Evolutia** (financeiro). O app Mobilidade só executa/reflete.
+- Reflexo: `mob_config` chave **`operacao_status`** (`{"status":"ativa"}`
+  ou `{"status":"bloqueada"}`, seed 'ativa' na 0004). Com 'bloqueada':
+  `mob_despachar_corrida` e `mob_redistribuir_corrida` recusam com
+  `operacao_bloqueada`; o `mob-webhook` não invoca o orchestrator para
+  novas corridas (resposta curta ao passageiro), exceto quem já tem corrida
+  em andamento; o `mob-orchestrator` recusa criar nova corrida.
+- **Ajuste hoje é manual** em Configurações no Painel da Central (campo
+  "Status da operação"). A **sincronização automática** entre a base da
+  Sennx Evolutia (artefato) e o Supabase da Mobilidade é um **próximo
+  passo e não existe**.
+
+### Mockup aprovado do Dashboard
+
+`~/workspace/imagine_media/media-generation-painel-cliente-sennx-mobilidad-0-3024364a-4867-413c-86fe-8d811586cee4.webp` — "Painel da Central •
+Visão do Cliente": cabeçalho teal Sennx Mobilidade com abas Corridas /
+Motoristas / Preços por bairro / Configurações; 3 cards (Corridas hoje,
+Receita hoje, Motoristas Online); Corridas Recentes; tabela Motoristas;
+Preços por bairro; Mapa ao vivo. O Dashboard implementado segue esse
+layout; as demais abas (Corridas ao vivo, Cadastro de motoristas,
+Histórico, Aprovação, Agendamentos, Financeiro, Controles, Resumo do dia)
+estendem o painel além do mockup.
+
+### Validação feita (2026-12-10)
+
+- `npm run build` passa (tsc + vite).
+- `deno check` passa nas 9 funções: `mob-orchestrator`, `mob-webhook`,
+  `mob-cron-dispatch`, `mob-driver-action`, `mob-dispatch`, `mob-route`,
+  `mob-sender`, `mob-tracking` e `_shared/mob.ts`.
+- Teste local com pglite (`/tmp/pglite-test-0004/test-0004.mjs`): banco
+  limpo, 0001→0002→0003→0004 em sequência (0004 aplicada 2x sem erro) —
+  **68 testes, 68 passaram, 0 falharam**. Cobertura: 7 colunas novas,
+  despesas (valor 0 e categoria inválida rejeitados), seeds
+  (`eva_pausada=false`, `operacao_status=ativa`, tarifa preserva chaves
+  antigas + novas), 2 corridas simultâneas para 2 motoristas diferentes
+  (ocupado não recebe a segunda; oferta pendente não ocupa), disponibilidade
+  (3 → 0 com os 3 ocupados; sem motorista livre → `sem_motorista`),
+  agendamento (±60 min bloqueia, fora disso não), transições
+  a_caminho → cheguei (status 'cheguei' gravado, `cheguei_at` preenchido,
+  aviso ao passageiro) → iniciada → finalizada (conclui e cria pagamento),
+  erros (motorista diferente, status inválido, ação inválida, corrida
+  inexistente), redistribuição (direta, redespacho, recusas),
+  **rodízio** (menos corridas vence o mais próximo; empate desempata pelo
+  GPS; há mais tempo sem receber vence; ocupado não recebe), bloqueio
+  (despacho e redistribuição recusados com `operacao_bloqueada`, corrida
+  mantém status, reativação volta a funcionar).
+- Consistência entre frentes (leitura de código): todos os RPCs chamados
+  pelo frontend e pelas funções existem nas migrations com as mesmas
+  assinaturas (`mob_despachar_corrida`, `mob_responder_despacho`,
+  `mob_verificar_disponibilidade`, `mob_atualizar_status_corrida`,
+  `mob_redistribuir_corrida`, `mob_concluir_corrida`,
+  `mob_cancelar_corrida`); 'cheguei' tratado em Central, Motorista e Eva
+  (orchestrator + webhook); `operacao_status` lida por webhook,
+  orchestrator e Central. **1 divergência encontrada e corrigida:**
+  `Motorista.tsx` tinha rótulo/badge locais de 'cheguei' com comentário
+  desatualizado dizendo que `lib/mob.ts` não conhecia o status — o
+  `lib/mob.ts` já o conhece com os mesmos valores; os mapas locais foram
+  removidos e a página passou a usar `statusLabel`/`statusBadge` de
+  `lib/mob.ts` (build revalidado após a correção).
+
+### Falta para a fase final funcionar de ponta a ponta
+
+1. Aplicar as migrations **0002, 0003 e 0004** no SQL Editor do projeto
+   Supabase sennx-evolutia (nessa ordem; a 0001 já foi aplicada).
+2. Deploy das edge functions no mesmo projeto (via GitHub Actions ou
+   Supabase CLI) — novas/alteradas: `mob-orchestrator`, `mob-webhook`,
+   `mob-cron-dispatch`, `mob-driver-action`, `mob-dispatch`, `mob-route`,
+   `mob-sender`, `mob-tracking` — e configurar os segredos
+   (`GEMINI_API_KEY`, `EVOLUTION_API_URL`, `EVOLUTION_API_KEY`,
+   `MOB_APP_URL`). Depende do token Supabase que o Robson ainda vai
+   fornecer.
+3. Conectar o WhatsApp real (instância `sennx-mobilidade` na Evolution,
+   número a indicar) e escanear o QR.
+4. Preencher a "URL do app" em Configurações no Painel da Central.
+5. Teste real de ponta a ponta com motoristas de verdade: pedir corrida no
+   WhatsApp, aceitar no link do motorista, botões a caminho/cheguei/
+   iniciada/finalizada, agendamento com lembretes, rodízio com 2+ corridas
+   simultâneas, pausar Eva e assumir conversa, bloqueio da operação.
+6. Vídeo explicativo de como o app funciona (pedido do Robson).
+
+### Pendências que continuam (não desta fase)
+
+- Integração **oficial** WhatsApp Business (hoje é Evolution QR, não
+  oficial) — exige verificação do negócio no Meta e número WhatsApp
+  Business.
+- Sincronização automática do `operacao_status` entre Sennx Evolutia e
+  Mobilidade (hoje é manual no painel).
+- Voz estilo Ana Talks (a Eva ligar para motorista/passageiro): pedido a
+  confirmar, não construído neste MVP.
+- Decisões do cliente (não fixar no sistema): preços finais, número de
+  WhatsApp, bairros da cobertura, primeiros motoristas, pagamento (direto
+  ao motorista ou via central), taxa da central, documentos do cadastro,
+  horário de funcionamento.
+

@@ -3,17 +3,24 @@ import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
+  ArrowLeftRight,
   Ban,
+  CalendarClock,
   Car,
   CarTaxiFront,
   Check,
   ChevronDown,
   Clock,
+  Hand,
+  LayoutDashboard,
   Loader2,
   LogOut,
   MapPin,
+  MessageSquare,
+  Pause,
   Pencil,
   Phone,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -23,6 +30,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { supabase } from '../integrations/supabase/client';
@@ -30,17 +38,26 @@ import MapaCorrida from '../components/MapaCorrida';
 import { usePosicaoMotorista } from '../hooks/usePosicaoMotorista';
 import { cn, formatBRL, formatDateTime } from '../lib/utils';
 import {
+  DESPESA_CATEGORIAS,
+  OPERACAO_STATUS_LABEL,
+  STATUS_CORRIDA_ATIVA,
+  lerStatusOperacao,
   maskTelefone,
   statusBadge,
   statusLabel,
   type Cobertura,
+  type Conversa,
   type Corrida,
+  type DespesaCategoria,
+  type DespesaVeiculo,
+  type MensagemConversa,
   type Motorista,
+  type OperacaoStatus,
   type Tarifa,
   type TarifaBairro,
 } from '../lib/mob';
 
-const STATUS_AO_VIVO = ['solicitada', 'despachada', 'aceita', 'a_caminho', 'em_andamento'];
+const STATUS_AO_VIVO = ['solicitada', 'despachada', 'aceita', 'a_caminho', 'cheguei', 'em_andamento'];
 
 const STATUS_HISTORICO = [
   'solicitada',
@@ -48,27 +65,54 @@ const STATUS_HISTORICO = [
   'despachada',
   'aceita',
   'a_caminho',
+  'cheguei',
   'em_andamento',
   'concluida',
   'cancelada',
   'sem_motorista',
+  'agendada',
 ];
 
+/** "há 15 min" / "há 2h 10min" / "há 3 dias" a partir de um ISO. */
+function tempoAtras(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const diffMs = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(diffMs) || diffMs < 0) return 'agora';
+  const min = Math.floor(diffMs / 60000);
+  if (min < 1) return 'agora mesmo';
+  if (min < 60) return `há ${min} min`;
+  const horas = Math.floor(min / 60);
+  if (horas < 24) {
+    const resto = min % 60;
+    return resto ? `há ${horas}h ${resto}min` : `há ${horas}h`;
+  }
+  const dias = Math.floor(horas / 24);
+  return `há ${dias} dia${dias > 1 ? 's' : ''}`;
+}
+
 type Aba =
+  | 'dashboard'
   | 'ao-vivo'
   | 'motoristas'
   | 'cadastro-motoristas'
   | 'historico'
   | 'aprovacao'
+  | 'agendamentos'
+  | 'financeiro'
+  | 'controles'
   | 'config'
   | 'resumo';
 
 const ABAS: { id: Aba; rotulo: string; icone: React.ReactNode }[] = [
+  { id: 'dashboard', rotulo: 'Dashboard', icone: <LayoutDashboard className="h-4 w-4" /> },
   { id: 'ao-vivo', rotulo: 'Corridas ao vivo', icone: <CarTaxiFront className="h-4 w-4" /> },
   { id: 'motoristas', rotulo: 'Motoristas online', icone: <Car className="h-4 w-4" /> },
   { id: 'cadastro-motoristas', rotulo: 'Cadastro de motoristas', icone: <UserPlus className="h-4 w-4" /> },
   { id: 'historico', rotulo: 'Histórico', icone: <Clock className="h-4 w-4" /> },
   { id: 'aprovacao', rotulo: 'Aprovação de motoristas', icone: <UserCheck className="h-4 w-4" /> },
+  { id: 'agendamentos', rotulo: 'Agendamentos', icone: <CalendarClock className="h-4 w-4" /> },
+  { id: 'financeiro', rotulo: 'Financeiro', icone: <Wallet className="h-4 w-4" /> },
+  { id: 'controles', rotulo: 'Controles', icone: <MessageSquare className="h-4 w-4" /> },
   { id: 'config', rotulo: 'Configurações', icone: <Settings2 className="h-4 w-4" /> },
   { id: 'resumo', rotulo: 'Resumo do dia', icone: <RefreshCw className="h-4 w-4" /> },
 ];
@@ -131,6 +175,124 @@ async function buscarResumoDia(): Promise<Corrida[]> {
   return (data ?? []) as unknown as Corrida[];
 }
 
+async function buscarCorridasMes(): Promise<Corrida[]> {
+  const inicio = new Date();
+  inicio.setDate(1);
+  inicio.setHours(0, 0, 0, 0);
+  const { data, error } = await supabase
+    .from('mob_corridas')
+    .select(
+      'id, status, preco, passageiro_id, motorista_id, origem_texto, origem_bairro, destino_texto, destino_bairro, created_at, mob_passageiros(nome, telefone)',
+    )
+    .gte('created_at', inicio.toISOString())
+    .order('created_at', { ascending: false })
+    .limit(1000);
+  if (error) throw error;
+  return (data ?? []) as unknown as Corrida[];
+}
+
+async function buscarCorridasConcluidas(): Promise<Corrida[]> {
+  const { data, error } = await supabase
+    .from('mob_corridas')
+    .select(
+      '*, mob_passageiros(nome, telefone), mob_motoristas(id, nome, carro_modelo, carro_cor, carro_placa, lat, lng, ultima_localizacao_at)',
+    )
+    .eq('status', 'concluida')
+    .order('created_at', { ascending: false })
+    .limit(500);
+  if (error) throw error;
+  return (data ?? []) as unknown as Corrida[];
+}
+
+async function buscarDespesas(): Promise<DespesaVeiculo[]> {
+  const { data, error } = await supabase
+    .from('mob_despesas_veiculo')
+    .select('*, mob_motoristas(nome)')
+    .order('data', { ascending: false })
+    .order('created_at', { ascending: false })
+    .limit(500);
+  if (error) throw error;
+  return (data ?? []) as unknown as DespesaVeiculo[];
+}
+
+async function buscarConversas(): Promise<Conversa[]> {
+  const { data, error } = await supabase
+    .from('mob_conversas')
+    .select('*')
+    .order('updated_at', { ascending: false })
+    .limit(100);
+  if (error) throw error;
+  return (data ?? []) as Conversa[];
+}
+
+async function buscarMensagensRecentes(): Promise<MensagemConversa[]> {
+  const { data, error } = await supabase
+    .from('mob_mensagens')
+    .select('id, conversa_id, direcao, corpo, created_at')
+    .order('created_at', { ascending: false })
+    .limit(500);
+  if (error) throw error;
+  return (data ?? []) as MensagemConversa[];
+}
+
+async function buscarMensagensConversa(conversaId: string): Promise<MensagemConversa[]> {
+  const { data, error } = await supabase
+    .from('mob_mensagens')
+    .select('id, conversa_id, direcao, corpo, created_at')
+    .eq('conversa_id', conversaId)
+    .order('created_at', { ascending: true })
+    .limit(500);
+  if (error) throw error;
+  return (data ?? []) as MensagemConversa[];
+}
+
+async function buscarAgendadas(): Promise<Corrida[]> {
+  const { data, error } = await supabase
+    .from('mob_corridas')
+    .select(
+      '*, mob_passageiros(nome, telefone), mob_motoristas(id, nome, carro_modelo, carro_cor, carro_placa, lat, lng, ultima_localizacao_at)',
+    )
+    .eq('status', 'agendada')
+    .order('agendada_para', { ascending: true })
+    .limit(200);
+  if (error) throw error;
+  return (data ?? []) as unknown as Corrida[];
+}
+
+async function buscarEvaPausada(): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('mob_config')
+    .select('value')
+    .eq('key', 'eva_pausada')
+    .maybeSingle();
+  if (error) throw error;
+  return data?.value === true;
+}
+
+/** Status da operação (mob_config 'operacao_status', {"status":"ativa"|"bloqueada"}). */
+async function buscarOperacaoStatus(): Promise<OperacaoStatus> {
+  const { data, error } = await supabase
+    .from('mob_config')
+    .select('value')
+    .eq('key', 'operacao_status')
+    .maybeSingle();
+  if (error) throw error;
+  return lerStatusOperacao(data?.value);
+}
+
+async function buscarCorridasMotorista(motoristaId: string): Promise<Corrida[]> {
+  const { data, error } = await supabase
+    .from('mob_corridas')
+    .select(
+      '*, mob_passageiros(nome, telefone), mob_motoristas(id, nome, carro_modelo, carro_cor, carro_placa, lat, lng, ultima_localizacao_at)',
+    )
+    .eq('motorista_id', motoristaId)
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (error) throw error;
+  return (data ?? []) as unknown as Corrida[];
+}
+
 async function buscarTodosMotoristas(): Promise<Motorista[]> {
   const { data, error } = await supabase
     .from('mob_motoristas')
@@ -176,7 +338,15 @@ async function buscarConfig(): Promise<{
   if (error) throw error;
   const tarifa =
     (data?.find((r) => r.key === 'tarifa')?.value as Tarifa | undefined) ??
-    ({ base: 6, por_km: 2.5, por_minuto: 0.5, minimo: 8, taxa_central_pct: 0 } as Tarifa);
+    ({
+      base: 6,
+      por_km: 2.5,
+      por_minuto: 0.5,
+      minimo: 8,
+      taxa_central_pct: 0,
+      taxa_espera: 0,
+      taxa_noturna_pct: 0,
+    } as Tarifa);
   const cobertura =
     (data?.find((r) => r.key === 'cobertura')?.value as Cobertura | undefined) ??
     ({ cidade: 'Marataízes/ES', bairros: [] } as Cobertura);
@@ -189,18 +359,21 @@ function CartaoCorrida({
   corrida,
   onCancelar,
   cancelando,
+  onRedistribuir,
+  despachoBloqueado,
 }: {
   corrida: Corrida;
   onCancelar?: (corrida: Corrida) => void;
   cancelando?: boolean;
+  onRedistribuir?: (corrida: Corrida) => void;
+  /** Operação bloqueada por inadimplência: o despacho fica suspenso. */
+  despachoBloqueado?: boolean;
 }) {
   const [aberto, setAberto] = useState(false);
   const [mapaAberto, setMapaAberto] = useState(false);
   const passageiro = corrida.mob_passageiros;
   const motorista = corrida.mob_motoristas;
-  const temGpsMotorista = ['aceita', 'a_caminho', 'em_andamento'].includes(
-    corrida.status,
-  );
+  const temGpsMotorista = STATUS_CORRIDA_ATIVA.includes(corrida.status);
   // Posição ao vivo do motorista (Realtime + polling de 10s), só com o mapa aberto.
   const posicaoAoVivo = usePosicaoMotorista(
     corrida.motorista_id,
@@ -260,6 +433,12 @@ function CartaoCorrida({
                 }${motorista.carro_placa ? ` (${motorista.carro_placa})` : ''}`
               : 'ainda não atribuído'}
           </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Passageiros: {corrida.qtd_passageiros ?? 1}
+            {corrida.agendada_para
+              ? ` · Agendada para ${formatDateTime(corrida.agendada_para)}`
+              : ''}
+          </p>
         </div>
       </div>
 
@@ -280,6 +459,22 @@ function CartaoCorrida({
           >
             <MapPin className="h-3.5 w-3.5" />
             {mapaAberto ? 'Fechar mapa' : 'Ver no mapa'}
+          </button>
+        )}
+        {onRedistribuir && !['concluida', 'cancelada'].includes(corrida.status) && (
+          <button
+            type="button"
+            disabled={despachoBloqueado}
+            title={
+              despachoBloqueado
+                ? 'Despacho suspenso — operação bloqueada por inadimplência.'
+                : undefined
+            }
+            onClick={() => onRedistribuir(corrida)}
+            className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-60"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            Redistribuir
           </button>
         )}
         {onCancelar && (
@@ -360,6 +555,26 @@ function CartaoCorrida({
             <dt className="text-muted-foreground">Cancelada em</dt>
             <dd>{formatDateTime(corrida.cancelada_at)}</dd>
           </div>
+          <div>
+            <dt className="text-muted-foreground">Passageiros</dt>
+            <dd>{corrida.qtd_passageiros ?? 1}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Agendada para</dt>
+            <dd>{formatDateTime(corrida.agendada_para)}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">A caminho em</dt>
+            <dd>{formatDateTime(corrida.a_caminho_at)}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Em andamento em</dt>
+            <dd>{formatDateTime(corrida.em_andamento_at)}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Chegou ao embarque</dt>
+            <dd>{formatDateTime(corrida.cheguei_at)}</dd>
+          </div>
           <div className="col-span-2 sm:col-span-3">
             <dt className="text-muted-foreground">Motivo do cancelamento</dt>
             <dd>{corrida.motivo_cancelamento ?? '—'}</dd>
@@ -373,11 +588,26 @@ function CartaoCorrida({
 export default function Central() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [aba, setAba] = useState<Aba>('ao-vivo');
+  const [aba, setAba] = useState<Aba>('dashboard');
   const [autenticado, setAutenticado] = useState<boolean | null>(null);
   const [emailUsuario, setEmailUsuario] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [erroGeral, setErroGeral] = useState<string | null>(null);
+
+  // Detalhe do motorista (aba Motoristas online): id do motorista selecionado.
+  const [motoristaDetalheId, setMotoristaDetalheId] = useState<string | null>(null);
+  // Controles: conversa aberta e corrida em redistribuição.
+  const [conversaAbertaId, setConversaAbertaId] = useState<string | null>(null);
+  const [redistribuirCorrida, setRedistribuirCorrida] = useState<Corrida | null>(null);
+  const [redistribuirMotoristaId, setRedistribuirMotoristaId] = useState('');
+  // Financeiro: formulário de nova despesa de veículo.
+  const [despesaForm, setDespesaForm] = useState({
+    motorista_id: '',
+    categoria: 'combustivel' as DespesaCategoria,
+    descricao: '',
+    valor: '',
+    data: new Date().toISOString().slice(0, 10),
+  });
 
   // Guarda de login: sem sessão, volta para /login.
   useEffect(() => {
@@ -431,17 +661,83 @@ export default function Central() {
   const config = useQuery({
     queryKey: ['mob-config'],
     queryFn: buscarConfig,
-    enabled: autenticado === true && (aba === 'config' || aba === 'cadastro-motoristas'),
+    enabled:
+      autenticado === true &&
+      ['config', 'cadastro-motoristas', 'financeiro', 'motoristas', 'dashboard'].includes(aba),
   });
   const todosMotoristas = useQuery({
     queryKey: ['mob-motoristas-todos'],
     queryFn: buscarTodosMotoristas,
-    enabled: autenticado === true && aba === 'cadastro-motoristas',
+    enabled:
+      autenticado === true && (aba === 'cadastro-motoristas' || aba === 'dashboard'),
+  });
+  const dashboardCorridas = useQuery({
+    queryKey: ['mob-dashboard-corridas'],
+    queryFn: buscarCorridasMes,
+    refetchInterval: 30_000,
+    enabled: autenticado === true && aba === 'dashboard',
+  });
+  const financeiroCorridas = useQuery({
+    queryKey: ['mob-corridas-concluidas'],
+    queryFn: buscarCorridasConcluidas,
+    enabled: autenticado === true && aba === 'financeiro',
+  });
+  const despesas = useQuery({
+    queryKey: ['mob-despesas-veiculo'],
+    queryFn: buscarDespesas,
+    enabled: autenticado === true && aba === 'financeiro',
+  });
+  const motoristasFinanceiro = useQuery({
+    queryKey: ['mob-motoristas-financeiro'],
+    queryFn: buscarTodosMotoristas,
+    enabled: autenticado === true && aba === 'financeiro',
+  });
+  const conversas = useQuery({
+    queryKey: ['mob-conversas'],
+    queryFn: buscarConversas,
+    refetchInterval: 15_000,
+    enabled: autenticado === true && aba === 'controles',
+  });
+  const mensagensRecentes = useQuery({
+    queryKey: ['mob-mensagens-recentes'],
+    queryFn: buscarMensagensRecentes,
+    refetchInterval: 15_000,
+    enabled: autenticado === true && aba === 'controles',
+  });
+  const mensagensConversa = useQuery({
+    queryKey: ['mob-mensagens-conversa', conversaAbertaId],
+    queryFn: () => buscarMensagensConversa(conversaAbertaId as string),
+    enabled: autenticado === true && aba === 'controles' && conversaAbertaId !== null,
+  });
+  const agendadas = useQuery({
+    queryKey: ['mob-corridas-agendadas'],
+    queryFn: buscarAgendadas,
+    refetchInterval: 30_000,
+    enabled: autenticado === true && aba === 'agendamentos',
+  });
+  const evaPausada = useQuery({
+    queryKey: ['mob-eva-pausada'],
+    queryFn: buscarEvaPausada,
+    enabled: autenticado === true && aba === 'controles',
+  });
+  // Status da operação: vale para todas as abas (o banner fica no topo da Central).
+  const operacaoStatus = useQuery({
+    queryKey: ['mob-operacao-status'],
+    queryFn: buscarOperacaoStatus,
+    refetchInterval: 30_000,
+    enabled: autenticado === true,
+  });
+  const operacaoBloqueada = operacaoStatus.data === 'bloqueada';
+  const corridasMotorista = useQuery({
+    queryKey: ['mob-corridas-motorista', motoristaDetalheId],
+    queryFn: () => buscarCorridasMotorista(motoristaDetalheId as string),
+    enabled:
+      autenticado === true && aba === 'motoristas' && motoristaDetalheId !== null,
   });
   const tarifasBairro = useQuery({
     queryKey: ['mob-tarifas-bairro'],
     queryFn: buscarTarifasBairro,
-    enabled: autenticado === true && aba === 'config',
+    enabled: autenticado === true && (aba === 'config' || aba === 'dashboard'),
   });
   const bairrosUsados = useQuery({
     queryKey: ['mob-bairros-usados'],
@@ -466,7 +762,117 @@ export default function Central() {
       setAviso('Corrida cancelada.');
       queryClient.invalidateQueries({ queryKey: ['mob-corridas-ao-vivo'] });
       queryClient.invalidateQueries({ queryKey: ['mob-corridas-historico'] });
+      queryClient.invalidateQueries({ queryKey: ['mob-corridas-agendadas'] });
+      queryClient.invalidateQueries({ queryKey: ['mob-dashboard-corridas'] });
       queryClient.invalidateQueries({ queryKey: ['mob-resumo-dia'] });
+    },
+    onError: (e: Error) => setErroGeral(e.message),
+  });
+
+  const redistribuir = useMutation({
+    mutationFn: async ({ id, motoristaId }: { id: string; motoristaId: string | null }) => {
+      const { data, error } = await supabase.rpc('mob_redistribuir_corrida', {
+        p_corrida_id: id,
+        p_motorista_id: motoristaId,
+      });
+      if (error) throw error;
+      if (data && typeof data === 'object' && (data as { ok?: boolean }).ok === false) {
+        throw new Error(
+          (data as { erro?: string }).erro ?? 'Não foi possível redistribuir a corrida.',
+        );
+      }
+    },
+    onSuccess: () => {
+      setAviso('Corrida redistribuída.');
+      setRedistribuirCorrida(null);
+      setRedistribuirMotoristaId('');
+      queryClient.invalidateQueries({ queryKey: ['mob-corridas-ao-vivo'] });
+      queryClient.invalidateQueries({ queryKey: ['mob-corridas-historico'] });
+      queryClient.invalidateQueries({ queryKey: ['mob-corridas-agendadas'] });
+      queryClient.invalidateQueries({ queryKey: ['mob-resumo-dia'] });
+    },
+    onError: (e: Error) => setErroGeral(e.message),
+  });
+
+  const salvarDespesa = useMutation({
+    mutationFn: async (dados: {
+      motorista_id: string;
+      categoria: DespesaCategoria;
+      descricao: string | null;
+      valor: number;
+      data: string;
+    }) => {
+      const { error } = await supabase.from('mob_despesas_veiculo').insert(dados);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      setAviso('Despesa registrada.');
+      setDespesaForm((f) => ({ ...f, descricao: '', valor: '' }));
+      queryClient.invalidateQueries({ queryKey: ['mob-despesas-veiculo'] });
+    },
+    onError: (e: Error) => setErroGeral(e.message),
+  });
+
+  const excluirDespesa = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.from('mob_despesas_veiculo').delete().eq('id', id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      setAviso('Despesa excluída.');
+      queryClient.invalidateQueries({ queryKey: ['mob-despesas-veiculo'] });
+    },
+    onError: (e: Error) => setErroGeral(e.message),
+  });
+
+  const alternarEva = useMutation({
+    mutationFn: async (pausada: boolean) => {
+      const { error } = await supabase
+        .from('mob_config')
+        .upsert({ key: 'eva_pausada', value: pausada });
+      if (error) throw error;
+    },
+    onSuccess: (_d, pausada) => {
+      setAviso(pausada ? 'Eva pausada. As conversas aguardam o operador.' : 'Eva retomada.');
+      queryClient.invalidateQueries({ queryKey: ['mob-eva-pausada'] });
+    },
+    onError: (e: Error) => setErroGeral(e.message),
+  });
+
+  // Status da operação: só reflete a decisão da Sennx Evolutia (financeiro).
+  const alterarOperacao = useMutation({
+    mutationFn: async (status: OperacaoStatus) => {
+      const { error } = await supabase
+        .from('mob_config')
+        .upsert({ key: 'operacao_status', value: { status } });
+      if (error) throw error;
+    },
+    onSuccess: (_d, status) => {
+      setAviso(
+        status === 'bloqueada'
+          ? 'Operação bloqueada por inadimplência. Novas corridas e o despacho estão suspensos.'
+          : 'Operação ativa novamente.',
+      );
+      queryClient.invalidateQueries({ queryKey: ['mob-operacao-status'] });
+    },
+    onError: (e: Error) => setErroGeral(e.message),
+  });
+
+  const assumirConversa = useMutation({
+    mutationFn: async ({ id, humano }: { id: string; humano: boolean }) => {
+      const { error } = await supabase
+        .from('mob_conversas')
+        .update({ atendimento_humano: humano })
+        .eq('id', id);
+      if (error) throw error;
+    },
+    onSuccess: (_d, vars) => {
+      setAviso(
+        vars.humano
+          ? 'Conversa assumida pelo operador. A Eva não responde mais nela.'
+          : 'Conversa devolvida à Eva.',
+      );
+      queryClient.invalidateQueries({ queryKey: ['mob-conversas'] });
     },
     onError: (e: Error) => setErroGeral(e.message),
   });
@@ -645,6 +1051,222 @@ export default function Central() {
     };
   }, [resumo.data]);
 
+  // --- Dashboard (layout do mockup aprovado: KPIs, corridas recentes,
+  // motoristas, preços por bairro e mapa ao vivo — tudo com dados vivos) ---
+  const dashboard = useMemo(() => {
+    const lista = dashboardCorridas.data ?? [];
+    const agora = new Date();
+    const hoje = agora.toISOString().slice(0, 10);
+    const ontemData = new Date(agora);
+    ontemData.setDate(agora.getDate() - 1);
+    const ontem = ontemData.toISOString().slice(0, 10);
+    const duasHorasAtras = agora.getTime() - 2 * 60 * 60 * 1000;
+    const doDia = lista.filter((c) => c.created_at.slice(0, 10) === hoje);
+    const concluidasDia = doDia.filter((c) => c.status === 'concluida');
+    const concluidasOntem = lista.filter(
+      (c) => c.status === 'concluida' && c.created_at.slice(0, 10) === ontem,
+    );
+    const emAndamento = doDia.filter((c) => STATUS_CORRIDA_ATIVA.includes(c.status));
+    const soma = (arr: Corrida[]) => arr.reduce((s, c) => s + Number(c.preco ?? 0), 0);
+    const faturamentoDia = soma(concluidasDia);
+    const faturamentoOntem = soma(concluidasOntem);
+    return {
+      corridasDia: doDia.length,
+      corridasUltimas2h: lista.filter(
+        (c) => new Date(c.created_at).getTime() >= duasHorasAtras,
+      ).length,
+      emAndamento: emAndamento.length,
+      faturamentoDia,
+      variacaoReceitaPct:
+        faturamentoOntem > 0
+          ? Math.round(((faturamentoDia - faturamentoOntem) / faturamentoOntem) * 100)
+          : null,
+      recentes: lista.slice(0, 5),
+    };
+  }, [dashboardCorridas.data]);
+
+  const motoristasAprovados = useMemo(
+    () => (todosMotoristas.data ?? []).filter((m) => m.status === 'aprovado').length,
+    [todosMotoristas.data],
+  );
+
+  const tarifasDashboard = useMemo(
+    () => (tarifasBairro.data ?? []).filter((t) => t.ativa).slice(0, 6),
+    [tarifasBairro.data],
+  );
+
+  // Rota em andamento para o mapa ao vivo: primeira corrida ativa com
+  // origem e destino georreferenciados.
+  const rotaAoVivo = useMemo(() => {
+    const corrida = (aoVivo.data ?? []).find(
+      (c) =>
+        STATUS_CORRIDA_ATIVA.includes(c.status) &&
+        c.origem_lat != null &&
+        c.origem_lng != null &&
+        c.destino_lat != null &&
+        c.destino_lng != null,
+    );
+    return corrida ?? null;
+  }, [aoVivo.data]);
+
+  const motoristasMapaDashboard = useMemo(
+    () =>
+      (online.data ?? [])
+        .filter((m) => m.lat != null && m.lng != null)
+        .map((m) => ({
+          lat: m.lat as number,
+          lng: m.lng as number,
+          nome: m.nome,
+          carro: [m.carro_modelo, m.carro_cor, m.carro_placa].filter(Boolean).join(' · '),
+        })),
+    [online.data],
+  );
+
+  // --- Financeiro ---
+  const financeiro = useMemo(() => {
+    const concluidas = financeiroCorridas.data ?? [];
+    const taxaPct = Number(config.data?.tarifa.taxa_central_pct ?? 0);
+    const hoje = new Date();
+    const hojeStr = hoje.toISOString().slice(0, 10);
+    const semanaInicio = new Date(hoje);
+    semanaInicio.setDate(hoje.getDate() - 6);
+    const semanaStr = semanaInicio.toISOString().slice(0, 10);
+    const mesStr = hoje.toISOString().slice(0, 7);
+    const soma = (arr: Corrida[]) => arr.reduce((s, c) => s + Number(c.preco ?? 0), 0);
+    const doDia = concluidas.filter((c) => c.created_at.slice(0, 10) === hojeStr);
+    const daSemana = concluidas.filter((c) => c.created_at.slice(0, 10) >= semanaStr);
+    const doMes = concluidas.filter((c) => c.created_at.slice(0, 7) === mesStr);
+    const porMotorista = new Map<string, { nome: string; total: number; corridas: number }>();
+    for (const c of doMes) {
+      const id = c.motorista_id ?? 'sem-motorista';
+      const atual = porMotorista.get(id) ?? {
+        nome: c.mob_motoristas?.nome ?? 'Sem motorista',
+        total: 0,
+        corridas: 0,
+      };
+      atual.total += Number(c.preco ?? 0);
+      atual.corridas += 1;
+      porMotorista.set(id, atual);
+    }
+    const receitaMes = soma(doMes);
+    const despesasMes = (despesas.data ?? [])
+      .filter((d) => d.data.slice(0, 7) === mesStr)
+      .reduce((s, d) => s + Number(d.valor ?? 0), 0);
+    const despesasTotal = (despesas.data ?? []).reduce(
+      (s, d) => s + Number(d.valor ?? 0),
+      0,
+    );
+    const aPagarTotalMes = receitaMes * (1 - taxaPct / 100);
+    return {
+      taxaPct,
+      totalDia: soma(doDia),
+      totalSemana: soma(daSemana),
+      totalMes: receitaMes,
+      porMotorista: [...porMotorista.entries()].map(([id, v]) => ({
+        id,
+        nome: v.nome,
+        corridas: v.corridas,
+        receita: v.total,
+        aReceber: v.total * (1 - taxaPct / 100),
+      })),
+      despesasMes,
+      despesasTotal,
+      aPagarTotalMes,
+      lucroLiquidoMes: receitaMes - despesasMes - aPagarTotalMes,
+    };
+  }, [financeiroCorridas.data, despesas.data, config.data]);
+
+  function submitDespesa(e: React.FormEvent) {
+    e.preventDefault();
+    setErroGeral(null);
+    setAviso(null);
+    const valor = Number(despesaForm.valor.replace(',', '.'));
+    if (!despesaForm.motorista_id) {
+      setErroGeral('Escolha o motorista (dono do veículo).');
+      return;
+    }
+    if (!Number.isFinite(valor) || valor <= 0) {
+      setErroGeral('Informe um valor maior que zero.');
+      return;
+    }
+    if (!despesaForm.data) {
+      setErroGeral('Informe a data da despesa.');
+      return;
+    }
+    salvarDespesa.mutate({
+      motorista_id: despesaForm.motorista_id,
+      categoria: despesaForm.categoria,
+      descricao: despesaForm.descricao.trim() || null,
+      valor: Math.round(valor * 100) / 100,
+      data: despesaForm.data,
+    });
+  }
+
+  // --- Agendamentos: alertas de conflito ---
+  const conflitosAgendamento = useMemo(() => {
+    const lista = agendadas.data ?? [];
+    const motoristasLivres = online.data?.length ?? 0;
+    const avisos: string[] = [];
+    const porJanela = new Map<string, Corrida[]>();
+    for (const c of lista) {
+      if (!c.agendada_para) continue;
+      const inicio = new Date(c.agendada_para);
+      inicio.setMinutes(0, 0, 0);
+      const chave = inicio.toISOString();
+      const arr = porJanela.get(chave) ?? [];
+      arr.push(c);
+      porJanela.set(chave, arr);
+    }
+    for (const [chave, corridas] of porJanela) {
+      const hora = formatDateTime(chave);
+      if (corridas.length > motoristasLivres) {
+        avisos.push(
+          `${corridas.length} corrida(s) agendada(s) por volta das ${hora} para apenas ${motoristasLivres} motorista(s) aprovado(s) e online — avise a central: pode faltar motorista.`,
+        );
+      }
+      const porMotorista = new Map<string, number>();
+      for (const c of corridas) {
+        if (!c.motorista_id) continue;
+        porMotorista.set(c.motorista_id, (porMotorista.get(c.motorista_id) ?? 0) + 1);
+      }
+      for (const [motoristaId, qtd] of porMotorista) {
+        if (qtd > 1) {
+          const nome =
+            corridas.find((c) => c.motorista_id === motoristaId)?.mob_motoristas?.nome ??
+            'motorista';
+          avisos.push(
+            `${nome} tem ${qtd} corridas agendadas no mesmo horário (${hora}) — conflito: redistribua uma delas.`,
+          );
+        }
+      }
+    }
+    return avisos;
+  }, [agendadas.data, online.data]);
+
+  // --- Controles: última mensagem de cada conversa ---
+  const ultimaMensagemPorConversa = useMemo(() => {
+    const mapa = new Map<string, MensagemConversa>();
+    for (const m of mensagensRecentes.data ?? []) {
+      if (!mapa.has(m.conversa_id)) mapa.set(m.conversa_id, m);
+    }
+    return mapa;
+  }, [mensagensRecentes.data]);
+
+  // --- Detalhe do motorista ---
+  const motoristaDetalhe = useMemo(() => {
+    const lista = corridasMotorista.data ?? [];
+    const concluidas = lista.filter((c) => c.status === 'concluida');
+    const receita = concluidas.reduce((s, c) => s + Number(c.preco ?? 0), 0);
+    const taxaPct = Number(config.data?.tarifa.taxa_central_pct ?? 0);
+    return {
+      total: lista.length,
+      concluidas: concluidas.length,
+      receita,
+      aReceber: receita * (1 - taxaPct / 100),
+      taxaPct,
+    };
+  }, [corridasMotorista.data, config.data]);
+
   // --- Configurações: formulário ---
   const [tarifaForm, setTarifaForm] = useState<Tarifa | null>(null);
   const [coberturaForm, setCoberturaForm] = useState<Cobertura | null>(null);
@@ -660,6 +1282,14 @@ export default function Central() {
       setAppUrlForm(config.data.appUrl ?? '');
     }
   }, [config.data, tarifaForm]);
+
+  // --- Status da operação (Configurações) ---
+  const [operacaoForm, setOperacaoForm] = useState<OperacaoStatus | null>(null);
+  useEffect(() => {
+    if (operacaoStatus.data !== undefined && operacaoForm === null) {
+      setOperacaoForm(operacaoStatus.data);
+    }
+  }, [operacaoStatus.data, operacaoForm]);
 
   async function salvarConfig(e: React.FormEvent) {
     e.preventDefault();
@@ -853,6 +1483,15 @@ export default function Central() {
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-6">
+        {operacaoBloqueada && (
+          <div className="mb-4 flex items-start gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm font-medium text-red-800">
+            <Ban className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              Operação bloqueada por inadimplência — novas corridas suspensas. Fale com o
+              suporte da Sennx Evolutia.
+            </span>
+          </div>
+        )}
         {aviso && (
           <div className="mb-4 flex items-start gap-2 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
             <Check className="mt-0.5 h-4 w-4 shrink-0" />
@@ -870,6 +1509,287 @@ export default function Central() {
               <X className="h-4 w-4" />
             </button>
           </div>
+        )}
+
+        {aba === 'dashboard' && (
+          <section>
+            <h2 className="mb-1 text-lg font-semibold">Painel da Central • Visão do Cliente</h2>
+            <p className="mb-4 text-sm text-muted-foreground">
+              {config.data?.cobertura.cidade ?? 'Central de corridas'} · visão do dia da empresa:
+              corridas, receita e motoristas online.
+            </p>
+            {(dashboardCorridas.isLoading || online.isLoading) && (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Carregando dashboard…
+              </p>
+            )}
+            {dashboardCorridas.isError && (
+              <p className="text-sm text-destructive">
+                Erro ao carregar dashboard: {(dashboardCorridas.error as Error).message}
+              </p>
+            )}
+            {dashboardCorridas.data && (
+              <>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-100 text-teal-700">
+                        <CarTaxiFront className="h-5 w-5" />
+                      </span>
+                      Corridas hoje
+                    </p>
+                    <p className="mt-2 text-3xl font-bold">{dashboard.corridasDia}</p>
+                    <p className="mt-1 text-xs font-medium text-emerald-600">
+                      {dashboard.corridasUltimas2h > 0
+                        ? `+${dashboard.corridasUltimas2h} nas últimas 2h ↑`
+                        : 'nenhuma corrida nas últimas 2h'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-100 text-teal-700">
+                        <Wallet className="h-5 w-5" />
+                      </span>
+                      Receita hoje
+                    </p>
+                    <p className="mt-2 text-3xl font-bold text-primary">
+                      {formatBRL(dashboard.faturamentoDia)}
+                    </p>
+                    <p className="mt-1 text-xs font-medium text-emerald-600">
+                      {dashboard.variacaoReceitaPct !== null
+                        ? `${dashboard.variacaoReceitaPct >= 0 ? '+' : ''}${dashboard.variacaoReceitaPct}% vs. ontem`
+                        : 'sem receita ontem para comparar'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-100 text-teal-700">
+                        <Users className="h-5 w-5" />
+                      </span>
+                      Motoristas Online
+                    </p>
+                    <p className="mt-2 text-3xl font-bold">{online.data?.length ?? 0}</p>
+                    <p className="mt-1 text-xs font-medium text-emerald-600">
+                      {motoristasAprovados > 0
+                        ? `de ${motoristasAprovados} conectados`
+                        : 'aprovados e online agora'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                  <div className="space-y-4">
+                    <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <h3 className="flex items-center gap-2 font-semibold">
+                          <CarTaxiFront className="h-5 w-5 text-primary" />
+                          Corridas Recentes
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => setAba('historico')}
+                          className="rounded-full bg-teal-100 px-3 py-1 text-xs font-medium text-teal-800 hover:bg-teal-200"
+                        >
+                          Ver todas →
+                        </button>
+                      </div>
+                      {dashboard.recentes.length === 0 ? (
+                        <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                          Nenhuma corrida registrada neste mês.
+                        </p>
+                      ) : (
+                        <ul className="divide-y divide-border">
+                          {dashboard.recentes.map((c) => (
+                            <li key={c.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+                              <span
+                                className={cn(
+                                  'mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-xs font-medium',
+                                  statusBadge(c.status),
+                                )}
+                              >
+                                {statusLabel(c.status)}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-medium">
+                                  {c.mob_passageiros?.nome ?? 'Passageiro'}
+                                </p>
+                                <p className="text-xs text-muted-foreground">
+                                  Origem: {c.origem_texto} → Destino: {c.destino_texto}
+                                </p>
+                                <p className="text-xs text-muted-foreground">
+                                  {formatBRL(c.preco)} · {tempoAtras(c.created_at)}
+                                </p>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <h3 className="flex items-center gap-2 font-semibold">
+                          <Wallet className="h-5 w-5 text-primary" />
+                          Preços por bairro
+                        </h3>
+                        <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                          Tarifas fixas
+                        </span>
+                      </div>
+                      {tarifasDashboard.length === 0 ? (
+                        <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                          Nenhuma tarifa fixa ativa. Cadastre os preços por bairro em
+                          Configurações.
+                        </p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[420px] text-sm">
+                            <thead>
+                              <tr className="text-left text-xs text-muted-foreground">
+                                <th className="pb-2 pr-2 font-medium">Bairro de origem</th>
+                                <th className="pb-2 pr-2 font-medium">Bairro de destino</th>
+                                <th className="pb-2 text-right font-medium">Preço fixo</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {tarifasDashboard.map((t) => (
+                                <tr key={t.id} className="border-t border-border">
+                                  <td className="py-2 pr-2 font-medium">{t.origem_bairro}</td>
+                                  <td className="py-2 pr-2">{t.destino_bairro}</td>
+                                  <td className="py-2 text-right font-medium">
+                                    {formatBRL(t.preco_fixo)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setAba('config')}
+                        className="mt-3 text-xs font-medium text-primary hover:underline"
+                      >
+                        Ver todas as tarifas em Configurações →
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-4">
+                    <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <h3 className="flex items-center gap-2 font-semibold">
+                          <Users className="h-5 w-5 text-primary" />
+                          Motoristas
+                        </h3>
+                        <span className="rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white">
+                          {online.data?.length ?? 0} Online
+                        </span>
+                      </div>
+                      {(online.data ?? []).length === 0 ? (
+                        <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                          Nenhum motorista aprovado está online agora.
+                        </p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[480px] text-sm">
+                            <thead>
+                              <tr className="text-left text-xs text-muted-foreground">
+                                <th className="pb-2 pr-2 font-medium">Motorista</th>
+                                <th className="pb-2 pr-2 font-medium">WhatsApp</th>
+                                <th className="pb-2 pr-2 font-medium">Veículo / Placa</th>
+                                <th className="pb-2 font-medium">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {(online.data ?? []).slice(0, 5).map((m) => (
+                                <tr key={m.id} className="border-t border-border">
+                                  <td className="py-2 pr-2 font-medium">{m.nome}</td>
+                                  <td className="py-2 pr-2 text-muted-foreground">{m.telefone}</td>
+                                  <td className="py-2 pr-2">
+                                    {[m.carro_modelo, m.carro_placa]
+                                      .filter(Boolean)
+                                      .join(' · ') || '—'}
+                                  </td>
+                                  <td className="py-2">
+                                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
+                                      Online
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                      {(online.data?.length ?? 0) > 5 && (
+                        <button
+                          type="button"
+                          onClick={() => setAba('motoristas')}
+                          className="mt-3 text-xs font-medium text-primary hover:underline"
+                        >
+                          e mais {(online.data?.length ?? 0) - 5} online — ver na aba Motoristas
+                          online →
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                      <h3 className="mb-3 flex items-center gap-2 font-semibold">
+                        <MapPin className="h-5 w-5 text-primary" />
+                        Mapa ao vivo
+                      </h3>
+                      <MapaCorrida
+                        origem={
+                          rotaAoVivo && rotaAoVivo.origem_lat != null && rotaAoVivo.origem_lng != null
+                            ? {
+                                lat: rotaAoVivo.origem_lat,
+                                lng: rotaAoVivo.origem_lng,
+                                texto: rotaAoVivo.origem_texto,
+                              }
+                            : null
+                        }
+                        destino={
+                          rotaAoVivo && rotaAoVivo.destino_lat != null && rotaAoVivo.destino_lng != null
+                            ? {
+                                lat: rotaAoVivo.destino_lat,
+                                lng: rotaAoVivo.destino_lng,
+                                texto: rotaAoVivo.destino_texto,
+                              }
+                            : null
+                        }
+                        motorista={
+                          rotaAoVivo?.mob_motoristas?.lat != null &&
+                          rotaAoVivo?.mob_motoristas?.lng != null
+                            ? {
+                                lat: rotaAoVivo.mob_motoristas.lat,
+                                lng: rotaAoVivo.mob_motoristas.lng,
+                                nome: rotaAoVivo.mob_motoristas.nome,
+                                carro: [
+                                  rotaAoVivo.mob_motoristas.carro_modelo,
+                                  rotaAoVivo.mob_motoristas.carro_cor,
+                                  rotaAoVivo.mob_motoristas.carro_placa,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · '),
+                              }
+                            : null
+                        }
+                        motoristas={motoristasMapaDashboard}
+                        altura="280px"
+                      />
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        Atualizado agora
+                        {rotaAoVivo
+                          ? ` • Rota em andamento: ${rotaAoVivo.origem_texto} → ${rotaAoVivo.destino_texto}`
+                          : ' • Nenhuma rota em andamento no momento.'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
         )}
 
         {aba === 'ao-vivo' && (
@@ -902,6 +1822,11 @@ export default function Central() {
                   key={c.id}
                   corrida={c}
                   cancelando={cancelar.isPending && cancelar.variables?.id === c.id}
+                  despachoBloqueado={operacaoBloqueada}
+                  onRedistribuir={(corrida) => {
+                    setRedistribuirCorrida(corrida);
+                    setRedistribuirMotoristaId('');
+                  }}
                   onCancelar={(corrida) => {
                     if (
                       window.confirm(
@@ -914,6 +1839,91 @@ export default function Central() {
                 />
               ))}
             </div>
+            {redistribuirCorrida && (
+              <div className="mt-4 rounded-xl border border-border bg-card p-4 shadow-sm">
+                <h3 className="flex items-center gap-2 font-medium">
+                  <ArrowLeftRight className="h-4 w-4 text-primary" />
+                  Redistribuir corrida
+                </h3>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {redistribuirCorrida.mob_passageiros?.nome ?? 'Passageiro'} ·{' '}
+                  {redistribuirCorrida.origem_texto} → {redistribuirCorrida.destino_texto} ·{' '}
+                  {formatBRL(redistribuirCorrida.preco)}
+                </p>
+                <div className="mt-3 flex flex-wrap items-end gap-2">
+                  <label className="block text-sm font-medium">
+                    Motorista livre
+                    <select
+                      value={redistribuirMotoristaId}
+                      onChange={(e) => setRedistribuirMotoristaId(e.target.value)}
+                      className="mt-1 rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    >
+                      <option value="">— escolher motorista —</option>
+                      {(online.data ?? []).map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.nome}
+                          {m.carro_modelo ? ` — ${m.carro_modelo}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={
+                      redistribuir.isPending || !redistribuirMotoristaId || operacaoBloqueada
+                    }
+                    title={
+                      operacaoBloqueada
+                        ? 'Despacho suspenso — operação bloqueada por inadimplência.'
+                        : undefined
+                    }
+                    onClick={() =>
+                      redistribuir.mutate({
+                        id: redistribuirCorrida.id,
+                        motoristaId: redistribuirMotoristaId,
+                      })
+                    }
+                    className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                  >
+                    {redistribuir.isPending ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <ArrowLeftRight className="h-4 w-4" />
+                    )}
+                    Redistribuir para este motorista
+                  </button>
+                  <button
+                    type="button"
+                    disabled={redistribuir.isPending || operacaoBloqueada}
+                    title={
+                      operacaoBloqueada
+                        ? 'Despacho suspenso — operação bloqueada por inadimplência.'
+                        : undefined
+                    }
+                    onClick={() =>
+                      redistribuir.mutate({ id: redistribuirCorrida.id, motoristaId: null })
+                    }
+                    className="rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-accent disabled:opacity-60"
+                  >
+                    Redistribuir automaticamente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRedistribuirCorrida(null);
+                      setRedistribuirMotoristaId('');
+                    }}
+                    className="rounded-md border border-input px-3 py-2 text-sm hover:bg-accent"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Sem motorista escolhido, a central procura sozinha o próximo
+                  motorista livre. Só aparecem motoristas aprovados e online.
+                </p>
+              </div>
+            )}
           </section>
         )}
 
@@ -982,9 +1992,109 @@ export default function Central() {
                   <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
                     <Phone className="h-4 w-4" /> {m.telefone}
                   </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMotoristaDetalheId((atual) => (atual === m.id ? null : m.id))
+                    }
+                    className="mt-3 inline-flex items-center gap-1 rounded-md border border-input px-3 py-1.5 text-xs font-medium hover:bg-accent"
+                  >
+                    {motoristaDetalheId === m.id ? 'Fechar detalhes' : 'Ver histórico e faturamento'}
+                  </button>
                 </div>
               ))}
             </div>
+            {motoristaDetalheId && (
+              <div className="mt-4 rounded-xl border border-border bg-card p-4 shadow-sm">
+                {(() => {
+                  const m = (online.data ?? []).find((x) => x.id === motoristaDetalheId);
+                  if (!m) return null;
+                  return (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="font-medium">
+                          {m.nome}
+                          {m.carro_modelo ? ` — ${m.carro_modelo}` : ''}
+                          {m.carro_placa ? ` (${m.carro_placa})` : ''}
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => setMotoristaDetalheId(null)}
+                          className="rounded-md border border-input px-3 py-1.5 text-xs hover:bg-accent"
+                        >
+                          Fechar
+                        </button>
+                      </div>
+                      {corridasMotorista.isLoading && (
+                        <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
+                          <Loader2 className="h-4 w-4 animate-spin" /> Carregando histórico…
+                        </p>
+                      )}
+                      {corridasMotorista.isError && (
+                        <p className="mt-3 text-sm text-destructive">
+                          Erro ao carregar histórico: {(corridasMotorista.error as Error).message}
+                        </p>
+                      )}
+                      {corridasMotorista.data && (
+                        <>
+                          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                            <div className="rounded-lg border border-border p-3">
+                              <p className="text-xs text-muted-foreground">Corridas (total)</p>
+                              <p className="mt-1 text-2xl font-bold">{motoristaDetalhe.total}</p>
+                            </div>
+                            <div className="rounded-lg border border-border p-3">
+                              <p className="text-xs text-muted-foreground">Concluídas</p>
+                              <p className="mt-1 text-2xl font-bold text-emerald-600">
+                                {motoristaDetalhe.concluidas}
+                              </p>
+                            </div>
+                            <div className="rounded-lg border border-border p-3">
+                              <p className="text-xs text-muted-foreground">Faturamento dele</p>
+                              <p className="mt-1 text-2xl font-bold text-primary">
+                                {formatBRL(motoristaDetalhe.receita)}
+                              </p>
+                              <p className="text-xs text-muted-foreground">Soma das concluídas.</p>
+                            </div>
+                            <div className="rounded-lg border border-border p-3">
+                              <p className="text-xs text-muted-foreground">A receber (líquido)</p>
+                              <p className="mt-1 text-2xl font-bold">
+                                {formatBRL(motoristaDetalhe.aReceber)}
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                Após a taxa da central ({motoristaDetalhe.taxaPct}%).
+                              </p>
+                            </div>
+                          </div>
+                          {(corridasMotorista.data ?? []).length === 0 ? (
+                            <p className="mt-3 text-sm text-muted-foreground">
+                              Nenhuma corrida registrada para este motorista.
+                            </p>
+                          ) : (
+                            <ul className="mt-3 divide-y divide-border rounded-lg border border-border">
+                              {(corridasMotorista.data ?? []).slice(0, 20).map((c) => (
+                                <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                                  <div className="min-w-0">
+                                    <p className="text-sm">
+                                      {c.origem_texto} → {c.destino_texto}
+                                    </p>
+                                    <p className="text-xs text-muted-foreground">
+                                      {formatDateTime(c.created_at)} ·{' '}
+                                      {c.mob_passageiros?.nome ?? 'Passageiro'} ·{' '}
+                                      {statusLabel(c.status)}
+                                    </p>
+                                  </div>
+                                  <p className="text-sm font-medium">{formatBRL(c.preco)}</p>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            )}
           </section>
         )}
 
@@ -1363,6 +2473,497 @@ export default function Central() {
           </section>
         )}
 
+        {aba === 'agendamentos' && (
+          <section>
+            <h2 className="mb-1 text-lg font-semibold">
+              Agendamentos ({agendadas.data?.length ?? 0})
+            </h2>
+            <p className="mb-4 text-sm text-muted-foreground">
+              Corridas agendadas, ordenadas pela data e hora marcadas. A central
+              é avisada quando há mais corridas no mesmo horário do que
+              motoristas disponíveis, ou quando um motorista tem duas corridas
+              no mesmo horário.
+            </p>
+            {conflitosAgendamento.length > 0 && (
+              <div className="mb-4 space-y-2">
+                {conflitosAgendamento.map((aviso, i) => (
+                  <div
+                    key={i}
+                    className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800"
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{aviso}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {agendadas.isLoading && (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Carregando agendamentos…
+              </p>
+            )}
+            {agendadas.isError && (
+              <p className="text-sm text-destructive">
+                Erro ao carregar agendamentos: {(agendadas.error as Error).message}
+              </p>
+            )}
+            {agendadas.data && agendadas.data.length === 0 && (
+              <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+                Nenhuma corrida agendada.
+              </p>
+            )}
+            <div className="grid gap-3 lg:grid-cols-2">
+              {(agendadas.data ?? []).map((c) => (
+                <CartaoCorrida
+                  key={c.id}
+                  corrida={c}
+                  cancelando={cancelar.isPending && cancelar.variables?.id === c.id}
+                  despachoBloqueado={operacaoBloqueada}
+                  onRedistribuir={(corrida) => {
+                    setRedistribuirCorrida(corrida);
+                    setRedistribuirMotoristaId('');
+                    setAba('ao-vivo');
+                  }}
+                  onCancelar={(corrida) => {
+                    if (
+                      window.confirm(
+                        `Cancelar a corrida agendada de ${corrida.mob_passageiros?.nome ?? 'passageiro'} (${corrida.origem_texto} → ${corrida.destino_texto})?`,
+                      )
+                    ) {
+                      cancelar.mutate({ id: corrida.id, motivo: 'Cancelada pela central' });
+                    }
+                  }}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {aba === 'financeiro' && (
+          <section>
+            <h2 className="mb-1 text-lg font-semibold">Financeiro</h2>
+            <p className="mb-4 text-sm text-muted-foreground">
+              Receita das corridas concluídas, valores a pagar aos motoristas
+              (após a taxa da central de {financeiro.taxaPct}%) e despesas dos
+              veículos. Lucro líquido = receita − despesas − valores aos motoristas.
+            </p>
+            {financeiroCorridas.isLoading && (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Carregando financeiro…
+              </p>
+            )}
+            {financeiroCorridas.isError && (
+              <p className="text-sm text-destructive">
+                Erro ao carregar financeiro: {(financeiroCorridas.error as Error).message}
+              </p>
+            )}
+            {financeiroCorridas.data && (
+              <>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <p className="text-sm text-muted-foreground">Receita — hoje</p>
+                    <p className="mt-1 text-3xl font-bold text-primary">
+                      {formatBRL(financeiro.totalDia)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <p className="text-sm text-muted-foreground">Receita — últimos 7 dias</p>
+                    <p className="mt-1 text-3xl font-bold text-primary">
+                      {formatBRL(financeiro.totalSemana)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <p className="text-sm text-muted-foreground">Receita — mês</p>
+                    <p className="mt-1 text-3xl font-bold text-primary">
+                      {formatBRL(financeiro.totalMes)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <p className="text-sm text-muted-foreground">Lucro líquido — mês</p>
+                    <p className="mt-1 text-3xl font-bold text-emerald-600">
+                      {formatBRL(financeiro.lucroLiquidoMes)}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Receita do mês − despesas do mês − valores aos motoristas.
+                    </p>
+                  </div>
+                </div>
+
+                <h3 className="mb-3 mt-6 font-medium">Receita por motorista (mês)</h3>
+                {financeiro.porMotorista.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                    Nenhuma corrida concluída neste mês.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+                    {financeiro.porMotorista.map((m) => (
+                      <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                        <div>
+                          <p className="text-sm font-medium">{m.nome}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {m.corridas} corrida(s) concluída(s) · receita {formatBRL(m.receita)}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-sm text-muted-foreground">A pagar</p>
+                          <p className="text-lg font-bold">{formatBRL(m.aReceber)}</p>
+                        </div>
+                      </li>
+                    ))}
+                    <li className="flex flex-wrap items-center justify-between gap-2 bg-muted/50 px-4 py-3">
+                      <p className="text-sm font-medium">Total a pagar aos motoristas (mês)</p>
+                      <p className="text-lg font-bold">{formatBRL(financeiro.aPagarTotalMes)}</p>
+                    </li>
+                  </ul>
+                )}
+
+                <h3 className="mb-3 mt-6 font-medium">Receita por corrida (concluídas)</h3>
+                {(financeiroCorridas.data ?? []).length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                    Nenhuma corrida concluída.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+                    {(financeiroCorridas.data ?? []).slice(0, 30).map((c) => (
+                      <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium">
+                            {c.mob_passageiros?.nome ?? 'Passageiro'} · {c.origem_texto} → {c.destino_texto}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {formatDateTime(c.created_at)} · Motorista:{' '}
+                            {c.mob_motoristas?.nome ?? '—'}
+                          </p>
+                        </div>
+                        <p className="text-sm font-bold">{formatBRL(c.preco)}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <h3 className="mb-3 mt-6 font-medium">
+                  Despesas dos veículos — mês: {formatBRL(financeiro.despesasMes)} · total
+                  registrado: {formatBRL(financeiro.despesasTotal)}
+                </h3>
+                <form
+                  onSubmit={submitDespesa}
+                  className="mb-4 grid gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-5"
+                >
+                  <label className="block text-sm font-medium">
+                    Motorista (veículo) *
+                    <select
+                      required
+                      value={despesaForm.motorista_id}
+                      onChange={(e) => setDespesaForm({ ...despesaForm, motorista_id: e.target.value })}
+                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    >
+                      <option value="">— escolher —</option>
+                      {(motoristasFinanceiro.data ?? []).map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.nome}
+                          {m.carro_modelo ? ` — ${m.carro_modelo}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block text-sm font-medium">
+                    Categoria *
+                    <select
+                      value={despesaForm.categoria}
+                      onChange={(e) =>
+                        setDespesaForm({ ...despesaForm, categoria: e.target.value as DespesaCategoria })
+                      }
+                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    >
+                      {(Object.keys(DESPESA_CATEGORIAS) as DespesaCategoria[]).map((cat) => (
+                        <option key={cat} value={cat}>
+                          {DESPESA_CATEGORIAS[cat]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block text-sm font-medium">
+                    Descrição
+                    <input
+                      type="text"
+                      placeholder="Ex.: abastecimento, troca de óleo"
+                      value={despesaForm.descricao}
+                      onChange={(e) => setDespesaForm({ ...despesaForm, descricao: e.target.value })}
+                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    />
+                  </label>
+                  <label className="block text-sm font-medium">
+                    Valor (R$) *
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      required
+                      placeholder="Ex.: 120,00"
+                      value={despesaForm.valor}
+                      onChange={(e) => setDespesaForm({ ...despesaForm, valor: e.target.value })}
+                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    />
+                  </label>
+                  <label className="block text-sm font-medium">
+                    Data *
+                    <input
+                      type="date"
+                      required
+                      value={despesaForm.data}
+                      onChange={(e) => setDespesaForm({ ...despesaForm, data: e.target.value })}
+                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    />
+                  </label>
+                  <div className="flex items-end sm:col-span-2 lg:col-span-5">
+                    <button
+                      type="submit"
+                      disabled={salvarDespesa.isPending}
+                      className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                    >
+                      {salvarDespesa.isPending ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Plus className="h-4 w-4" />
+                      )}
+                      Adicionar despesa
+                    </button>
+                  </div>
+                </form>
+                {despesas.isLoading && (
+                  <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" /> Carregando despesas…
+                  </p>
+                )}
+                {despesas.isError && (
+                  <p className="text-sm text-destructive">
+                    Erro ao carregar despesas: {(despesas.error as Error).message}
+                  </p>
+                )}
+                {(despesas.data ?? []).length === 0 && !despesas.isLoading && (
+                  <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                    Nenhuma despesa registrada.
+                  </p>
+                )}
+                {(despesas.data ?? []).length > 0 && (
+                  <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+                    {(despesas.data ?? []).map((d) => (
+                      <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium">
+                            {DESPESA_CATEGORIAS[d.categoria]} · {d.mob_motoristas?.nome ?? '—'}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {d.descricao ?? 'Sem descrição'} · {d.data}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-bold">{formatBRL(d.valor)}</p>
+                          <button
+                            type="button"
+                            title="Excluir despesa"
+                            disabled={excluirDespesa.isPending}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Excluir a despesa de ${formatBRL(d.valor)} (${DESPESA_CATEGORIAS[d.categoria]})?`,
+                                )
+                              ) {
+                                excluirDespesa.mutate(d.id);
+                              }
+                            }}
+                            className="rounded-md border border-destructive/40 p-1.5 text-destructive hover:bg-destructive/10 disabled:opacity-60"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </section>
+        )}
+
+        {aba === 'controles' && (
+          <section>
+            <h2 className="mb-1 text-lg font-semibold">Controles da central</h2>
+            <p className="mb-4 text-sm text-muted-foreground">
+              Pausar a Eva, acompanhar as conversas do WhatsApp e assumir o
+              atendimento quando precisar. Bloquear ou desbloquear motorista
+              continua na aba Cadastro de motoristas.
+            </p>
+
+            <div className="mb-6 rounded-xl border border-border bg-card p-4 shadow-sm">
+              <h3 className="flex items-center gap-2 font-medium">
+                <MessageSquare className="h-4 w-4 text-primary" />
+                Eva — atendente automática
+              </h3>
+              {evaPausada.isLoading && (
+                <p className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Carregando estado da Eva…
+                </p>
+              )}
+              {evaPausada.isError && (
+                <p className="mt-2 text-sm text-destructive">
+                  Erro ao carregar estado da Eva: {(evaPausada.error as Error).message}
+                </p>
+              )}
+              {evaPausada.data !== undefined && (
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <span
+                    className={cn(
+                      'rounded-full px-2 py-0.5 text-xs font-medium',
+                      evaPausada.data
+                        ? 'bg-red-100 text-red-800'
+                        : 'bg-emerald-100 text-emerald-800',
+                    )}
+                  >
+                    {evaPausada.data ? 'Pausada' : 'Ativa'}
+                  </span>
+                  <p className="text-sm text-muted-foreground">
+                    {evaPausada.data
+                      ? 'A Eva não responde novas mensagens; o operador assume as conversas.'
+                      : 'A Eva responde os passageiros no WhatsApp.'}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={alternarEva.isPending}
+                    onClick={() => alternarEva.mutate(!evaPausada.data)}
+                    className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                  >
+                    {alternarEva.isPending ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : evaPausada.data ? (
+                      <Play className="h-4 w-4" />
+                    ) : (
+                      <Pause className="h-4 w-4" />
+                    )}
+                    {evaPausada.data ? 'Retomar Eva' : 'Pausar Eva'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <h3 className="mb-3 font-medium">
+              Conversas no WhatsApp ({conversas.data?.length ?? 0})
+            </h3>
+            {conversas.isLoading && (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Carregando conversas…
+              </p>
+            )}
+            {conversas.isError && (
+              <p className="text-sm text-destructive">
+                Erro ao carregar conversas: {(conversas.error as Error).message}
+              </p>
+            )}
+            {conversas.data && conversas.data.length === 0 && (
+              <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+                Nenhuma conversa registrada.
+              </p>
+            )}
+            <div className="grid gap-3 lg:grid-cols-2">
+              {(conversas.data ?? []).map((conv) => {
+                const ultima = ultimaMensagemPorConversa.get(conv.id);
+                const aberta = conversaAbertaId === conv.id;
+                return (
+                  <div key={conv.id} className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-medium">{conv.telefone}</p>
+                      <span
+                        className={cn(
+                          'rounded-full px-2 py-0.5 text-xs font-medium',
+                          conv.atendimento_humano
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-emerald-100 text-emerald-800',
+                        )}
+                      >
+                        {conv.atendimento_humano ? 'Com o operador' : 'Com a Eva'}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      {ultima
+                        ? `${ultima.direcao === 'entrada' ? 'Passageiro' : 'Eva/central'}: ${ultima.corpo.slice(0, 120)}${ultima.corpo.length > 120 ? '…' : ''}`
+                        : 'Sem mensagens ainda.'}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Última atualização: {formatDateTime(conv.updated_at)}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConversaAbertaId(aberta ? null : conv.id)}
+                        className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-1.5 text-xs font-medium hover:bg-accent"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        {aberta ? 'Fechar conversa' : 'Abrir conversa'}
+                      </button>
+                      {conv.atendimento_humano ? (
+                        <button
+                          type="button"
+                          disabled={assumirConversa.isPending}
+                          onClick={() => assumirConversa.mutate({ id: conv.id, humano: false })}
+                          className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-60"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          Devolver à Eva
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={assumirConversa.isPending}
+                          onClick={() => assumirConversa.mutate({ id: conv.id, humano: true })}
+                          className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                        >
+                          <Hand className="h-3.5 w-3.5" />
+                          Assumir conversa
+                        </button>
+                      )}
+                    </div>
+                    {aberta && (
+                      <div className="mt-3 border-t border-border pt-3">
+                        {mensagensConversa.isLoading && (
+                          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                            <Loader2 className="h-4 w-4 animate-spin" /> Carregando mensagens…
+                          </p>
+                        )}
+                        {mensagensConversa.isError && (
+                          <p className="text-sm text-destructive">
+                            Erro ao carregar mensagens: {(mensagensConversa.error as Error).message}
+                          </p>
+                        )}
+                        {(mensagensConversa.data ?? []).length === 0 && !mensagensConversa.isLoading && (
+                          <p className="text-sm text-muted-foreground">Nenhuma mensagem nesta conversa.</p>
+                        )}
+                        <ul className="max-h-80 space-y-2 overflow-y-auto">
+                          {(mensagensConversa.data ?? []).map((m) => (
+                            <li
+                              key={m.id}
+                              className={cn(
+                                'rounded-lg px-3 py-2 text-sm',
+                                m.direcao === 'entrada'
+                                  ? 'bg-muted'
+                                  : 'bg-primary/10',
+                              )}
+                            >
+                              <p className="text-xs font-medium text-muted-foreground">
+                                {m.direcao === 'entrada' ? 'Passageiro' : 'Eva/central'} ·{' '}
+                                {formatDateTime(m.created_at)}
+                              </p>
+                              <p className="mt-0.5 whitespace-pre-wrap break-words">{m.corpo}</p>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {aba === 'config' && (
           <section>
             <h2 className="mb-4 text-lg font-semibold">Configurações</h2>
@@ -1388,6 +2989,12 @@ export default function Central() {
                     Preço = maior entre o mínimo e (base + por km × distância + por minuto ×
                     tempo).
                   </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    A taxa noturna vale das 22h às 06h. A taxa de espera é cobrada
+                    à parte, no fechamento da corrida. A taxa da central é o
+                    percentual da empresa sobre cada corrida e define quanto o
+                    motorista recebe.
+                  </p>
                   <div className="mt-4 space-y-3">
                     {(
                       [
@@ -1395,6 +3002,8 @@ export default function Central() {
                         ['por_km', 'Por km'],
                         ['por_minuto', 'Por minuto'],
                         ['minimo', 'Valor mínimo'],
+                        ['taxa_espera', 'Taxa de espera (R$)'],
+                        ['taxa_noturna_pct', 'Taxa noturna (%)'],
                         ['taxa_central_pct', 'Taxa da central (%)'],
                       ] as const
                     ).map(([campo, rotulo]) => (
@@ -1635,6 +3244,80 @@ export default function Central() {
               </div>
             </>
             )}
+
+            <div className="mt-4 rounded-xl border border-border bg-card p-4 shadow-sm">
+              <h3 className="font-medium">Status da operação</h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                A decisão de bloquear vem da Sennx Evolutia (financeiro, 7 dias de
+                carência após o vencimento). Este campo apenas reflete essa decisão
+                até existir sincronização automática.
+              </p>
+              {operacaoStatus.isLoading && (
+                <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Carregando status…
+                </p>
+              )}
+              {operacaoStatus.isError && (
+                <p className="mt-3 text-sm text-destructive">
+                  Erro ao carregar status: {(operacaoStatus.error as Error).message}
+                </p>
+              )}
+              {operacaoStatus.data !== undefined && operacaoForm !== null && (
+                <>
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <span
+                      className={cn(
+                        'rounded-full px-2 py-0.5 text-xs font-medium',
+                        operacaoStatus.data === 'bloqueada'
+                          ? 'bg-red-100 text-red-800'
+                          : 'bg-emerald-100 text-emerald-800',
+                      )}
+                    >
+                      {OPERACAO_STATUS_LABEL[operacaoStatus.data]}
+                    </span>
+                    <p className="text-sm text-muted-foreground">
+                      {operacaoStatus.data === 'bloqueada'
+                        ? 'Novas corridas e o despacho estão suspensos. O painel continua disponível para consulta.'
+                        : 'A operação está ativa e recebendo corridas normalmente.'}
+                    </p>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {(['ativa', 'bloqueada'] as OperacaoStatus[]).map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        onClick={() => setOperacaoForm(status)}
+                        className={cn(
+                          'rounded-md border px-3 py-1.5 text-sm font-medium',
+                          operacaoForm === status
+                            ? status === 'bloqueada'
+                              ? 'border-red-400 bg-red-50 text-red-800'
+                              : 'border-emerald-400 bg-emerald-50 text-emerald-800'
+                            : 'border-input hover:bg-accent',
+                        )}
+                      >
+                        {OPERACAO_STATUS_LABEL[status]}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={
+                        alterarOperacao.isPending || operacaoForm === operacaoStatus.data
+                      }
+                      onClick={() => alterarOperacao.mutate(operacaoForm)}
+                      className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                    >
+                      {alterarOperacao.isPending ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Check className="h-4 w-4" />
+                      )}
+                      Salvar status da operação
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </section>
         )}
 
