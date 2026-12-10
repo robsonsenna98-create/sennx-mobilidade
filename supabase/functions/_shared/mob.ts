@@ -1,0 +1,204 @@
+// Helpers compartilhados das edge functions da Sennx Mobilidade.
+// Padrões copiados da Maria (maria-fs-intimos/supabase/functions/_shared/evolution.ts):
+// normalização de telefone BR, envio via Evolution com a chave no segredo
+// EVOLUTION_API_KEY e client Supabase com service key.
+// NENHUM segredo é lido de outro lugar senão Deno.env.
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+export const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
+};
+
+export function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+/** Client Supabase com service key (bypassa RLS — uso interno das funções). */
+export function getSupabaseClient(): any {
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !supabaseServiceKey) {
+    throw new Error(
+      "SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY precisam estar configurados como segredos da edge function.",
+    );
+  }
+  return createClient(supabaseUrl, supabaseServiceKey);
+}
+
+/** Normaliza números brasileiros para E.164 sem "+" (ex.: "5528999998888"). */
+export function normalizeBrazilianPhone(raw: string): string | null {
+  let digits = raw.replace(/\D/g, "");
+  if (digits.startsWith("55") && digits.length > 11) {
+    digits = digits.slice(2);
+  }
+  if (digits.length < 10 || digits.length > 11) return null;
+  if (digits.length === 10) {
+    const firstDigit = parseInt(digits[2], 10);
+    if (firstDigit >= 6) digits = digits.slice(0, 2) + "9" + digits.slice(2);
+  }
+  return "55" + digits;
+}
+
+export interface Tarifa {
+  base: number;
+  por_km: number;
+  por_minuto: number;
+  minimo: number;
+  taxa_central_pct: number;
+}
+
+export interface MobConfig {
+  tarifa: Tarifa;
+  cobertura: { cidade: string; bairros: string[] };
+  whatsapp: { numero_central: string | null; instancia: string };
+}
+
+const DEFAULT_TARIFA: Tarifa = {
+  base: 6.0,
+  por_km: 2.5,
+  por_minuto: 0.5,
+  minimo: 8.0,
+  taxa_central_pct: 0,
+};
+
+/** Lê as linhas de mob_config (tarifa, cobertura, whatsapp). */
+export async function getMobConfig(supabase: any): Promise<MobConfig> {
+  const { data, error } = await supabase.from("mob_config").select("key, value");
+  if (error) {
+    console.error("[mob] Erro ao ler mob_config:", error);
+  }
+  const byKey: Record<string, any> = {};
+  for (const row of data ?? []) byKey[row.key] = row.value;
+
+  return {
+    tarifa: { ...DEFAULT_TARIFA, ...(byKey.tarifa ?? {}) },
+    cobertura: byKey.cobertura ?? { cidade: "Marataízes/ES", bairros: [] },
+    whatsapp: byKey.whatsapp ?? { numero_central: null, instancia: "sennx-mobilidade" },
+  };
+}
+
+/**
+ * Preço da corrida (CONTRACT.md):
+ * preco = max(minimo, base + por_km*distancia_km + por_minuto*tempo_min),
+ * arredondado para 2 casas.
+ */
+export function calcularPreco(
+  tarifa: Tarifa,
+  distanciaKm: number,
+  tempoMin: number,
+): number {
+  const valor = tarifa.base + tarifa.por_km * distanciaKm + tarifa.por_minuto * tempoMin;
+  return Math.round(Math.max(tarifa.minimo, valor) * 100) / 100;
+}
+
+export function formatBRL(valor: number | null | undefined): string {
+  if (valor === null || valor === undefined || Number.isNaN(valor)) return "—";
+  return valor.toFixed(2).replace(".", ",");
+}
+
+/** Enfileira uma mensagem de WhatsApp em mob_fila_envio (nunca envia direto). */
+export async function enqueueMessage(
+  supabase: any,
+  telefoneDestino: string,
+  corpo: string,
+  opts: { tipo?: string; corrida_id?: string | null } = {},
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("mob_fila_envio")
+    .insert({
+      telefone_destino: telefoneDestino,
+      corpo,
+      tipo: opts.tipo ?? "texto",
+      corrida_id: opts.corrida_id ?? null,
+      status: "pendente",
+    })
+    .select("id")
+    .single();
+  if (error) {
+    console.error("[mob] Erro ao enfileirar mensagem:", error);
+    return null;
+  }
+  return data?.id ?? null;
+}
+
+/**
+ * Envia texto via Evolution API (POST {EVOLUTION_API_URL}/message/sendText/{instancia}).
+ * Segredos lidos SOMENTE de Deno.env: EVOLUTION_API_URL e EVOLUTION_API_KEY.
+ * Lança erro se não configurado ou se a API responder com erro.
+ */
+export async function sendViaEvolution(
+  telefone: string,
+  texto: string,
+  instancia: string,
+): Promise<string | undefined> {
+  const baseUrl = (Deno.env.get("EVOLUTION_API_URL") ?? "").replace(/\/$/, "");
+  const apiKey = Deno.env.get("EVOLUTION_API_KEY");
+  if (!baseUrl || !apiKey) {
+    throw new Error(
+      "Evolution não configurada: defina EVOLUTION_API_URL e EVOLUTION_API_KEY como segredos da edge function.",
+    );
+  }
+  if (!instancia) {
+    throw new Error(
+      "Instância do WhatsApp não configurada em mob_config.whatsapp.instancia.",
+    );
+  }
+
+  const digits = String(telefone).replace(/\D/g, "");
+  const number = digits.startsWith("55") ? digits : `55${digits}`;
+  const endpoint = `${baseUrl}/message/sendText/${instancia}`;
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: apiKey },
+    body: JSON.stringify({ number, text: texto }),
+  });
+  const responseText = await response.text();
+  if (!response.ok) {
+    throw new Error(
+      `Evolution API error (${response.status}): ${responseText.substring(0, 200)}`,
+    );
+  }
+  let data: any = {};
+  try {
+    data = JSON.parse(responseText);
+  } catch {
+    // resposta não-JSON: segue sem id
+  }
+  return data?.key?.id || data?.messageId || data?.id;
+}
+
+/** URL base das edge functions do próprio projeto (chamadas internas). */
+export function functionsBaseUrl(): string {
+  const supabaseUrl = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/$/, "");
+  return `${supabaseUrl}/functions/v1`;
+}
+
+/** Invoca outra edge function do projeto com a service key (uso interno). */
+export async function invokeFunction(
+  name: string,
+  body: Record<string, unknown>,
+): Promise<{ ok: boolean; status: number; data: any }> {
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const res = await fetch(`${functionsBaseUrl()}/${name}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${serviceKey}`,
+    },
+    body: JSON.stringify(body),
+  });
+  let data: any = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  return { ok: res.ok, status: res.status, data };
+}

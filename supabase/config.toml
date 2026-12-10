@@ -1,0 +1,13 @@
+project_id = "urzzftfxqboglltupeuf"
+
+# Webhook da Evolution e ação pública do motorista chamam estas funções
+# SEM token JWT. Sem verify_jwt = false, o gateway do Supabase devolve 401
+# (mesmo padrão da Maria em crm-fs-intimos).
+[functions.mob-webhook]
+verify_jwt = false
+
+[functions.mob-driver-action]
+verify_jwt = false
+
+[functions.mob-tracking]
+verify_jwt = false
