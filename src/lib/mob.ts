@@ -128,3 +128,13 @@ export interface Cobertura {
   cidade: string;
   bairros: string[];
 }
+
+/** Preço fixo por par de bairros (migration 0003, tabela mob_tarifas_bairro). */
+export interface TarifaBairro {
+  id: string;
+  origem_bairro: string;
+  destino_bairro: string;
+  preco_fixo: number;
+  ativa: boolean;
+  created_at: string;
+}

@@ -12,12 +12,16 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  Pencil,
   Phone,
+  Plus,
   RefreshCw,
   Search,
   Settings2,
   ShieldCheck,
+  Trash2,
   UserCheck,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -33,6 +37,7 @@ import {
   type Corrida,
   type Motorista,
   type Tarifa,
+  type TarifaBairro,
 } from '../lib/mob';
 
 const STATUS_AO_VIVO = ['solicitada', 'despachada', 'aceita', 'a_caminho', 'em_andamento'];
@@ -49,11 +54,19 @@ const STATUS_HISTORICO = [
   'sem_motorista',
 ];
 
-type Aba = 'ao-vivo' | 'motoristas' | 'historico' | 'aprovacao' | 'config' | 'resumo';
+type Aba =
+  | 'ao-vivo'
+  | 'motoristas'
+  | 'cadastro-motoristas'
+  | 'historico'
+  | 'aprovacao'
+  | 'config'
+  | 'resumo';
 
 const ABAS: { id: Aba; rotulo: string; icone: React.ReactNode }[] = [
   { id: 'ao-vivo', rotulo: 'Corridas ao vivo', icone: <CarTaxiFront className="h-4 w-4" /> },
   { id: 'motoristas', rotulo: 'Motoristas online', icone: <Car className="h-4 w-4" /> },
+  { id: 'cadastro-motoristas', rotulo: 'Cadastro de motoristas', icone: <UserPlus className="h-4 w-4" /> },
   { id: 'historico', rotulo: 'Histórico', icone: <Clock className="h-4 w-4" /> },
   { id: 'aprovacao', rotulo: 'Aprovação de motoristas', icone: <UserCheck className="h-4 w-4" /> },
   { id: 'config', rotulo: 'Configurações', icone: <Settings2 className="h-4 w-4" /> },
@@ -116,6 +129,39 @@ async function buscarResumoDia(): Promise<Corrida[]> {
     .order('created_at', { ascending: false });
   if (error) throw error;
   return (data ?? []) as unknown as Corrida[];
+}
+
+async function buscarTodosMotoristas(): Promise<Motorista[]> {
+  const { data, error } = await supabase
+    .from('mob_motoristas')
+    .select('*')
+    .order('nome');
+  if (error) throw error;
+  return (data ?? []) as Motorista[];
+}
+
+async function buscarTarifasBairro(): Promise<TarifaBairro[]> {
+  const { data, error } = await supabase
+    .from('mob_tarifas_bairro')
+    .select('*')
+    .order('origem_bairro')
+    .order('destino_bairro');
+  if (error) throw error;
+  return (data ?? []) as TarifaBairro[];
+}
+
+async function buscarBairrosUsados(): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('mob_corridas')
+    .select('origem_bairro, destino_bairro')
+    .limit(500);
+  if (error) throw error;
+  const bairros = new Set<string>();
+  for (const r of data ?? []) {
+    if (r.origem_bairro) bairros.add(r.origem_bairro);
+    if (r.destino_bairro) bairros.add(r.destino_bairro);
+  }
+  return [...bairros].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 }
 
 async function buscarConfig(): Promise<{
@@ -385,7 +431,22 @@ export default function Central() {
   const config = useQuery({
     queryKey: ['mob-config'],
     queryFn: buscarConfig,
+    enabled: autenticado === true && (aba === 'config' || aba === 'cadastro-motoristas'),
+  });
+  const todosMotoristas = useQuery({
+    queryKey: ['mob-motoristas-todos'],
+    queryFn: buscarTodosMotoristas,
+    enabled: autenticado === true && aba === 'cadastro-motoristas',
+  });
+  const tarifasBairro = useQuery({
+    queryKey: ['mob-tarifas-bairro'],
+    queryFn: buscarTarifasBairro,
     enabled: autenticado === true && aba === 'config',
+  });
+  const bairrosUsados = useQuery({
+    queryKey: ['mob-bairros-usados'],
+    queryFn: buscarBairrosUsados,
+    enabled: autenticado === true && (aba === 'config' || aba === 'cadastro-motoristas'),
   });
 
   const cancelar = useMutation({
@@ -426,6 +487,111 @@ export default function Central() {
       );
       queryClient.invalidateQueries({ queryKey: ['mob-motoristas-pendentes'] });
       queryClient.invalidateQueries({ queryKey: ['mob-motoristas-online'] });
+      queryClient.invalidateQueries({ queryKey: ['mob-motoristas-todos'] });
+    },
+    onError: (e: Error) => setErroGeral(e.message),
+  });
+
+  // Cadastro de motorista feito pela própria central: já entra aprovado,
+  // pronto para receber corridas no WhatsApp cadastrado.
+  const cadastrarMotorista = useMutation({
+    mutationFn: async (dados: {
+      nome: string;
+      telefone: string;
+      cpf: string | null;
+      cnh: string | null;
+      carro_modelo: string;
+      carro_cor: string | null;
+      carro_placa: string;
+      bairro_base: string;
+    }) => {
+      const { error } = await supabase.from('mob_motoristas').insert({
+        ...dados,
+        status: 'aprovado',
+        online: false,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      setAviso('Motorista cadastrado e aprovado. Ele já pode receber corridas no WhatsApp.');
+      setMotoristaForm(MOTORISTA_INICIAL);
+      queryClient.invalidateQueries({ queryKey: ['mob-motoristas-todos'] });
+      queryClient.invalidateQueries({ queryKey: ['mob-motoristas-online'] });
+    },
+    onError: (e: { code?: string; message: string }) => {
+      if (e.code === '23505') {
+        setErroGeral('Este telefone já está cadastrado.');
+      } else {
+        setErroGeral(e.message);
+      }
+    },
+  });
+
+  const salvarTarifaBairro = useMutation({
+    mutationFn: async (dados: {
+      id: string | null;
+      origem_bairro: string;
+      destino_bairro: string;
+      preco_fixo: number;
+    }) => {
+      if (dados.id) {
+        const { error } = await supabase
+          .from('mob_tarifas_bairro')
+          .update({
+            origem_bairro: dados.origem_bairro,
+            destino_bairro: dados.destino_bairro,
+            preco_fixo: dados.preco_fixo,
+          })
+          .eq('id', dados.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from('mob_tarifas_bairro').insert({
+          origem_bairro: dados.origem_bairro,
+          destino_bairro: dados.destino_bairro,
+          preco_fixo: dados.preco_fixo,
+          ativa: true,
+        });
+        if (error) throw error;
+      }
+    },
+    onSuccess: (_d, vars) => {
+      setAviso(vars.id ? 'Tarifa atualizada.' : 'Tarifa cadastrada.');
+      setTarifaBairroForm(TARIFA_BAIRRO_INICIAL);
+      setTarifaEditandoId(null);
+      queryClient.invalidateQueries({ queryKey: ['mob-tarifas-bairro'] });
+    },
+    onError: (e: { code?: string; message: string }) => {
+      if (e.code === '23505') {
+        setErroGeral('Já existe uma tarifa para esse par de bairros. Edite a existente.');
+      } else {
+        setErroGeral(e.message);
+      }
+    },
+  });
+
+  const alternarTarifaBairro = useMutation({
+    mutationFn: async ({ id, ativa }: { id: string; ativa: boolean }) => {
+      const { error } = await supabase
+        .from('mob_tarifas_bairro')
+        .update({ ativa })
+        .eq('id', id);
+      if (error) throw error;
+    },
+    onSuccess: (_d, vars) => {
+      setAviso(vars.ativa ? 'Tarifa ativada.' : 'Tarifa desativada.');
+      queryClient.invalidateQueries({ queryKey: ['mob-tarifas-bairro'] });
+    },
+    onError: (e: Error) => setErroGeral(e.message),
+  });
+
+  const excluirTarifaBairro = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.from('mob_tarifas_bairro').delete().eq('id', id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      setAviso('Tarifa excluída.');
+      queryClient.invalidateQueries({ queryKey: ['mob-tarifas-bairro'] });
     },
     onError: (e: Error) => setErroGeral(e.message),
   });
@@ -521,6 +687,105 @@ export default function Central() {
     setCoberturaForm(coberturaSalvar);
     setAviso('Configurações salvas.');
     queryClient.invalidateQueries({ queryKey: ['mob-config'] });
+  }
+
+  // --- Cadastro de motoristas (aba própria) ---
+  interface MotoristaForm {
+    nome: string;
+    telefone: string;
+    cpf: string;
+    cnh: string;
+    carroModelo: string;
+    carroCor: string;
+    carroPlaca: string;
+    bairroBase: string;
+  }
+  const MOTORISTA_INICIAL: MotoristaForm = {
+    nome: '',
+    telefone: '',
+    cpf: '',
+    cnh: '',
+    carroModelo: '',
+    carroCor: '',
+    carroPlaca: '',
+    bairroBase: '',
+  };
+  const [motoristaForm, setMotoristaForm] = useState<MotoristaForm>(MOTORISTA_INICIAL);
+
+  function submitMotorista(e: React.FormEvent) {
+    e.preventDefault();
+    setErroGeral(null);
+    setAviso(null);
+    const obrigatorios: [keyof MotoristaForm, string][] = [
+      ['nome', 'Nome completo'],
+      ['telefone', 'Telefone / WhatsApp'],
+      ['carroModelo', 'Modelo do carro'],
+      ['carroPlaca', 'Placa do carro'],
+      ['bairroBase', 'Bairro base'],
+    ];
+    const faltando = obrigatorios.filter(([campo]) => !motoristaForm[campo].trim());
+    if (faltando.length > 0) {
+      setErroGeral(
+        `Preencha os campos obrigatórios: ${faltando.map(([, r]) => r).join(', ')}.`,
+      );
+      return;
+    }
+    cadastrarMotorista.mutate({
+      nome: motoristaForm.nome.trim(),
+      telefone: motoristaForm.telefone.trim(),
+      cpf: motoristaForm.cpf.trim() || null,
+      cnh: motoristaForm.cnh.trim() || null,
+      carro_modelo: motoristaForm.carroModelo.trim(),
+      carro_cor: motoristaForm.carroCor.trim() || null,
+      carro_placa: motoristaForm.carroPlaca.trim().toUpperCase(),
+      bairro_base: motoristaForm.bairroBase.trim(),
+    });
+  }
+
+  // --- Preços por bairro (Configurações) ---
+  const TARIFA_BAIRRO_INICIAL = { origem: '', destino: '', preco: '' };
+  const [tarifaBairroForm, setTarifaBairroForm] = useState(TARIFA_BAIRRO_INICIAL);
+  const [tarifaEditandoId, setTarifaEditandoId] = useState<string | null>(null);
+
+  // Sugestões de bairro: cobertura configurada + bairros já usados nas corridas.
+  const bairrosSugeridos = useMemo(() => {
+    const lista = [
+      ...(config.data?.cobertura.bairros ?? []),
+      ...(bairrosUsados.data ?? []),
+    ];
+    return [...new Set(lista.map((b) => b.trim()).filter(Boolean))].sort((a, b) =>
+      a.localeCompare(b, 'pt-BR'),
+    );
+  }, [config.data, bairrosUsados.data]);
+
+  function submitTarifaBairro(e: React.FormEvent) {
+    e.preventDefault();
+    setErroGeral(null);
+    setAviso(null);
+    const preco = Number(tarifaBairroForm.preco.replace(',', '.'));
+    if (!tarifaBairroForm.origem.trim() || !tarifaBairroForm.destino.trim()) {
+      setErroGeral('Informe o bairro de origem e o bairro de destino.');
+      return;
+    }
+    if (!Number.isFinite(preco) || preco <= 0) {
+      setErroGeral('Informe um preço fixo maior que zero.');
+      return;
+    }
+    salvarTarifaBairro.mutate({
+      id: tarifaEditandoId,
+      origem_bairro: tarifaBairroForm.origem.trim(),
+      destino_bairro: tarifaBairroForm.destino.trim(),
+      preco_fixo: Math.round(preco * 100) / 100,
+    });
+  }
+
+  function editarTarifa(t: TarifaBairro) {
+    setTarifaEditandoId(t.id);
+    setTarifaBairroForm({
+      origem: t.origem_bairro,
+      destino: t.destino_bairro,
+      preco: String(t.preco_fixo).replace('.', ','),
+    });
   }
 
   if (autenticado === null) {
@@ -723,6 +988,215 @@ export default function Central() {
           </section>
         )}
 
+        {aba === 'cadastro-motoristas' && (
+          <section>
+            <h2 className="mb-1 text-lg font-semibold">Cadastro de motoristas</h2>
+            <p className="mb-4 text-sm text-muted-foreground">
+              Cadastre aqui os motoristas da empresa. Quem é cadastrado pela central
+              já entra aprovado e passa a receber as ofertas de corrida no WhatsApp
+              cadastrado (origem, destino, valor e link para aceitar ou recusar).
+            </p>
+
+            <form
+              onSubmit={submitMotorista}
+              className="mb-6 rounded-xl border border-border bg-card p-4 shadow-sm"
+            >
+              <h3 className="flex items-center gap-2 font-medium">
+                <UserPlus className="h-4 w-4 text-primary" />
+                Novo motorista
+              </h3>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <label className="block text-sm font-medium">
+                  Nome completo *
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nome do motorista"
+                    value={motoristaForm.nome}
+                    onChange={(e) => setMotoristaForm({ ...motoristaForm, nome: e.target.value })}
+                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </label>
+                <label className="block text-sm font-medium">
+                  Telefone / WhatsApp *
+                  <input
+                    type="tel"
+                    required
+                    placeholder="(28) 99999-9999"
+                    value={motoristaForm.telefone}
+                    onChange={(e) => setMotoristaForm({ ...motoristaForm, telefone: e.target.value })}
+                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </label>
+                <label className="block text-sm font-medium">
+                  Carro — modelo *
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ex.: Onix, HB20, Gol"
+                    value={motoristaForm.carroModelo}
+                    onChange={(e) => setMotoristaForm({ ...motoristaForm, carroModelo: e.target.value })}
+                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </label>
+                <label className="block text-sm font-medium">
+                  Cor do carro
+                  <input
+                    type="text"
+                    placeholder="Ex.: Branco"
+                    value={motoristaForm.carroCor}
+                    onChange={(e) => setMotoristaForm({ ...motoristaForm, carroCor: e.target.value })}
+                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </label>
+                <label className="block text-sm font-medium">
+                  Placa *
+                  <input
+                    type="text"
+                    required
+                    placeholder="ABC1D23"
+                    value={motoristaForm.carroPlaca}
+                    onChange={(e) =>
+                      setMotoristaForm({ ...motoristaForm, carroPlaca: e.target.value.toUpperCase() })
+                    }
+                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm uppercase outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </label>
+                <label className="block text-sm font-medium">
+                  Bairro base *
+                  <input
+                    type="text"
+                    required
+                    list="bairros-cadastro"
+                    placeholder="Ex.: Centro"
+                    value={motoristaForm.bairroBase}
+                    onChange={(e) => setMotoristaForm({ ...motoristaForm, bairroBase: e.target.value })}
+                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  />
+                  <datalist id="bairros-cadastro">
+                    {bairrosSugeridos.map((b) => (
+                      <option key={b} value={b} />
+                    ))}
+                  </datalist>
+                </label>
+                <label className="block text-sm font-medium">
+                  CPF
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="000.000.000-00"
+                    value={motoristaForm.cpf}
+                    onChange={(e) => setMotoristaForm({ ...motoristaForm, cpf: e.target.value })}
+                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </label>
+                <label className="block text-sm font-medium">
+                  CNH
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="Número da CNH"
+                    value={motoristaForm.cnh}
+                    onChange={(e) => setMotoristaForm({ ...motoristaForm, cnh: e.target.value })}
+                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </label>
+              </div>
+              <button
+                type="submit"
+                disabled={cadastrarMotorista.isPending}
+                className="mt-4 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+              >
+                {cadastrarMotorista.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Plus className="h-4 w-4" />
+                )}
+                {cadastrarMotorista.isPending ? 'Cadastrando…' : 'Cadastrar motorista'}
+              </button>
+            </form>
+
+            <h3 className="mb-3 font-medium">
+              Motoristas cadastrados ({todosMotoristas.data?.length ?? 0})
+            </h3>
+            {todosMotoristas.isLoading && (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Carregando motoristas…
+              </p>
+            )}
+            {todosMotoristas.isError && (
+              <p className="text-sm text-destructive">
+                Erro ao carregar motoristas: {(todosMotoristas.error as Error).message}
+              </p>
+            )}
+            {todosMotoristas.data && todosMotoristas.data.length === 0 && (
+              <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+                Nenhum motorista cadastrado ainda.
+              </p>
+            )}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {(todosMotoristas.data ?? []).map((m) => (
+                <div key={m.id} className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-medium">{m.nome}</p>
+                    <span
+                      className={cn(
+                        'rounded-full px-2 py-0.5 text-xs font-medium',
+                        m.status === 'aprovado'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : m.status === 'pendente'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-red-100 text-red-800',
+                      )}
+                    >
+                      {m.status === 'aprovado'
+                        ? 'Aprovado'
+                        : m.status === 'pendente'
+                          ? 'Pendente'
+                          : 'Bloqueado'}
+                      {m.status === 'aprovado' && (m.online ? ' · online' : ' · offline')}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    {m.carro_modelo ?? 'Carro não informado'}
+                    {m.carro_cor ? ` · ${m.carro_cor}` : ''}
+                    {m.carro_placa ? ` · ${m.carro_placa}` : ''}
+                  </p>
+                  <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
+                    <MapPin className="h-4 w-4" /> Base: {m.bairro_base ?? '—'}
+                  </p>
+                  <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
+                    <Phone className="h-4 w-4" /> {m.telefone}
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {m.status === 'aprovado' ? (
+                      <button
+                        type="button"
+                        disabled={mudarStatusMotorista.isPending}
+                        onClick={() => mudarStatusMotorista.mutate({ id: m.id, status: 'bloqueado' })}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-destructive/40 px-3 py-1.5 text-sm font-medium text-destructive hover:bg-destructive/10 disabled:opacity-60"
+                      >
+                        <Ban className="h-4 w-4" />
+                        Desativar
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={mudarStatusMotorista.isPending}
+                        onClick={() => mudarStatusMotorista.mutate({ id: m.id, status: 'aprovado' })}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                      >
+                        <ShieldCheck className="h-4 w-4" />
+                        Ativar
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {aba === 'historico' && (
           <section>
             <h2 className="mb-4 text-lg font-semibold">Histórico de corridas</h2>
@@ -903,6 +1377,7 @@ export default function Central() {
               </p>
             )}
             {config.data && tarifaForm && coberturaForm && (
+              <>
               <form
                 onSubmit={salvarConfig}
                 className="grid gap-4 lg:grid-cols-2"
@@ -1003,6 +1478,162 @@ export default function Central() {
                   </button>
                 </div>
               </form>
+
+              <div className="mt-4 rounded-xl border border-border bg-card p-4 shadow-sm">
+                <h3 className="font-medium">Preços por bairro</h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Preço fixo por trajeto: quando a origem e o destino caírem num par
+                  ativo da lista, a Eva cobra o preço fixo; senão, vale o cálculo por
+                  km/min da Tarifa acima. A tabela começa vazia — cadastre os pares de
+                  bairros e o preço de cada um.
+                </p>
+
+                <form onSubmit={submitTarifaBairro} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <label className="block text-sm font-medium">
+                    Bairro de origem *
+                    <input
+                      type="text"
+                      required
+                      list="bairros-tarifa"
+                      placeholder="Ex.: Centro"
+                      value={tarifaBairroForm.origem}
+                      onChange={(e) => setTarifaBairroForm({ ...tarifaBairroForm, origem: e.target.value })}
+                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    />
+                  </label>
+                  <label className="block text-sm font-medium">
+                    Bairro de destino *
+                    <input
+                      type="text"
+                      required
+                      list="bairros-tarifa"
+                      placeholder="Ex.: Pontal"
+                      value={tarifaBairroForm.destino}
+                      onChange={(e) => setTarifaBairroForm({ ...tarifaBairroForm, destino: e.target.value })}
+                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    />
+                  </label>
+                  <datalist id="bairros-tarifa">
+                    {bairrosSugeridos.map((b) => (
+                      <option key={b} value={b} />
+                    ))}
+                  </datalist>
+                  <label className="block text-sm font-medium">
+                    Preço fixo (R$) *
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      required
+                      placeholder="Ex.: 15,00"
+                      value={tarifaBairroForm.preco}
+                      onChange={(e) => setTarifaBairroForm({ ...tarifaBairroForm, preco: e.target.value })}
+                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    />
+                  </label>
+                  <div className="flex items-end gap-2">
+                    <button
+                      type="submit"
+                      disabled={salvarTarifaBairro.isPending}
+                      className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                    >
+                      {salvarTarifaBairro.isPending ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Plus className="h-4 w-4" />
+                      )}
+                      {tarifaEditandoId ? 'Salvar edição' : 'Adicionar tarifa'}
+                    </button>
+                    {tarifaEditandoId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTarifaEditandoId(null);
+                          setTarifaBairroForm(TARIFA_BAIRRO_INICIAL);
+                        }}
+                        className="rounded-md border border-input px-3 py-2 text-sm hover:bg-accent"
+                      >
+                        Cancelar
+                      </button>
+                    )}
+                  </div>
+                </form>
+
+                {tarifasBairro.isLoading && (
+                  <p className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" /> Carregando tarifas…
+                  </p>
+                )}
+                {tarifasBairro.isError && (
+                  <p className="mt-4 text-sm text-destructive">
+                    Erro ao carregar tarifas: {(tarifasBairro.error as Error).message}
+                  </p>
+                )}
+                {tarifasBairro.data && tarifasBairro.data.length === 0 && (
+                  <p className="mt-4 rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                    Nenhuma tarifa por bairro cadastrada. Sem tarifa, vale o preço por
+                    km/min da Tarifa.
+                  </p>
+                )}
+                {(tarifasBairro.data ?? []).length > 0 && (
+                  <ul className="mt-4 divide-y divide-border rounded-xl border border-border">
+                    {(tarifasBairro.data ?? []).map((t) => (
+                      <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium">
+                            {t.origem_bairro} → {t.destino_bairro}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {formatBRL(t.preco_fixo)} ·{' '}
+                            {t.ativa ? 'ativa' : 'desativada'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            title="Editar"
+                            onClick={() => editarTarifa(t)}
+                            className="rounded-md border border-input p-1.5 text-sm hover:bg-accent"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            title={t.ativa ? 'Desativar' : 'Ativar'}
+                            disabled={alternarTarifaBairro.isPending}
+                            onClick={() => alternarTarifaBairro.mutate({ id: t.id, ativa: !t.ativa })}
+                            className={cn(
+                              'rounded-md border px-2.5 py-1.5 text-xs font-medium disabled:opacity-60',
+                              t.ativa
+                                ? 'border-amber-300 text-amber-800 hover:bg-amber-50'
+                                : 'border-emerald-300 text-emerald-800 hover:bg-emerald-50',
+                            )}
+                          >
+                            {t.ativa ? 'Desativar' : 'Ativar'}
+                          </button>
+                          <button
+                            type="button"
+                            title="Excluir"
+                            disabled={excluirTarifaBairro.isPending}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Excluir a tarifa ${t.origem_bairro} → ${t.destino_bairro}?`,
+                                )
+                              ) {
+                                excluirTarifaBairro.mutate(t.id);
+                              }
+                            }}
+                            className="rounded-md border border-destructive/40 p-1.5 text-destructive hover:bg-destructive/10 disabled:opacity-60"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </>
             )}
           </section>
         )}

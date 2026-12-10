@@ -9,20 +9,26 @@ corridas e não vende o sistema Sennx. Projeto da empresa **Sennx Evolutia**.
 - Plano: `PLANO.md`
 - Contrato técnico: `CONTRACT.md`
 - Banco: Supabase **Sennx Evolutia** (`urzzftfxqboglltupeuf`) — tabelas `mob_*`
-  (migrations em `supabase/migrations/0001_mobilidade.sql` — aplicada — e
-  `supabase/migrations/0002_gps_ao_vivo.sql` — escrita, **não aplicada**).
+  (migrations em `supabase/migrations/0001_mobilidade.sql` — aplicada —,
+  `supabase/migrations/0002_gps_ao_vivo.sql` — escrita, **não aplicada** — e
+  `supabase/migrations/0003_tarifas_bairro.sql` — escrita, **não aplicada**).
   Não foi criado terceiro projeto Supabase.
 
 ## Estrutura
 
 - `src/` — app web (Vite + React + TS + Tailwind): Painel da Central (`/`),
   página do motorista (`/motorista?token=...`), cadastro (`/motorista/cadastro`).
+  Na Central: aba "Cadastro de motoristas" (cadastrar/listar/ativar/desativar)
+  e, em Configurações, seção "Preços por bairro".
 - `supabase/functions/` — edge functions Deno: `mob-webhook`, `mob-orchestrator`,
   `mob-route`, `mob-dispatch`, `mob-sender`, `mob-driver-action`, `mob-cron-dispatch`,
   `mob-tracking` (nova, pública — acompanhamento do passageiro).
 - `supabase/migrations/0001_mobilidade.sql` — tabelas, RLS e RPCs.
 - `supabase/migrations/0002_gps_ao_vivo.sql` — GPS ao vivo: haversine,
   despacho por distância real, link de acompanhamento, Realtime.
+- `supabase/migrations/0003_tarifas_bairro.sql` — preços fixos por bairro:
+  tabela `mob_tarifas_bairro`, usada pelo `mob-orchestrator` (preço fixo vale
+  quando origem e destino caem numa tarifa ativa).
 - GPS ao vivo (frontend): `src/components/MapaCorrida.tsx` (Leaflet +
   OpenStreetMap), `src/pages/Acompanhar.tsx` (`/acompanhar?id=...`),
   `src/hooks/usePosicaoMotorista.ts`, `src/lib/gps.ts`.
@@ -43,9 +49,12 @@ Projeto `sennx-mobilidade`. Env vars no Vercel: `VITE_SUPABASE_URL`,
 
 1. **Aplicar a migration 0002** `supabase/migrations/0002_gps_ao_vivo.sql` no
    SQL Editor do projeto Supabase `sennx-evolutia` (a 0001 já foi aplicada).
-2. **Deploy das edge functions** no mesmo projeto (via GitHub Actions ou
+2. **Aplicar a migration 0003** `supabase/migrations/0003_tarifas_bairro.sql`
+   no mesmo SQL Editor (depois da 0002).
+3. **Deploy das edge functions** no mesmo projeto (via GitHub Actions ou
    Supabase CLI), incluindo as novas/alteradas do GPS: `mob-tracking`,
-   `mob-driver-action`, `mob-route`. Configurar os segredos no dashboard
+   `mob-driver-action`, `mob-route` — e o `mob-orchestrator` (alterado para
+   o preço fixo por bairro). Configurar os segredos no dashboard
    (Edge Functions → Secrets): `GEMINI_API_KEY`, `EVOLUTION_API_URL`,
    `EVOLUTION_API_KEY`, `MOB_APP_URL` (URL do app no Vercel). `SUPABASE_URL` e
    `SUPABASE_SERVICE_ROLE_KEY` já existem como segredos padrão do projeto.
@@ -59,6 +68,19 @@ Projeto `sennx-mobilidade`. Env vars no Vercel: `VITE_SUPABASE_URL`,
    o cliente (empresa) cadastra dentro do próprio acesso dele. Bairros da
    cobertura, primeiros motoristas, pagamento (direto ao motorista ou via
    central) e taxa da central seguem pendentes.
+
+## Cadastro de motoristas e preços por bairro
+
+- Na Central, aba "Cadastro de motoristas": a empresa cadastra os
+  motoristas (nome, WhatsApp, carro, placa, bairro base) — já entram
+  aprovados — e ativa/desativa na lista. O despacho envia a oferta da
+  corrida para o WhatsApp cadastrado do motorista (origem, destino, valor
+  e link para aceitar/recusar) via `mob-dispatch` + `mob-sender`.
+- Em Configurações, seção "Preços por bairro": a empresa cadastra o preço
+  fixo por par de bairros (adicionar, editar, ativar/desativar, excluir).
+  Quando origem e destino caem numa tarifa ativa, a Eva cobra o preço
+  fixo; senão, vale o cálculo por km/min. A tabela começa vazia — nenhum
+  valor padrão é fixado. Detalhes e validação em `PLANO.md` §7.
 
 ## GPS ao vivo
 

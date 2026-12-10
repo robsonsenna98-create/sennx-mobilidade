@@ -19,6 +19,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import {
+  buscarTarifaBairro,
   calcularPreco,
   corsHeaders,
   enqueueMessage,
@@ -109,7 +110,7 @@ Roteiro:
 Regras:
 - Se o passageiro enviar "LOCALIZACAO:lat,lng", é a localização dele pelo WhatsApp: use como origem (se ainda não tiver origem) ou destino (se já tiver origem).
 - Se ele disser só um endereço e faltar o outro, pergunte apenas o que falta — não repita o que já sabe.
-- Preço da corrida: base R$ ${formatBRL(tarifa.base)}, R$ ${formatBRL(tarifa.por_km)}/km e R$ ${formatBRL(tarifa.por_minuto)}/min, mínimo R$ ${formatBRL(tarifa.minimo)}. O valor final sempre vem da tool calcular_corrida.
+- Preço da corrida: base R$ ${formatBRL(tarifa.base)}, R$ ${formatBRL(tarifa.por_km)}/km e R$ ${formatBRL(tarifa.por_minuto)}/min, mínimo R$ ${formatBRL(tarifa.minimo)}. O valor final sempre vem da tool calcular_corrida. Se houver preço fixo cadastrado pela central para o par de bairros (a tool informa tarifa_fixa: true), vale o preço fixo — avise o passageiro que é o valor fechado daquele trajeto.
 - Se a tool calcular_corrida falhar (endereço não encontrado), peça um endereço mais completo (rua, número e bairro) e não invente nada.
 - Se o passageiro começar uma nova corrida depois de uma concluída, comece o roteiro do zero.
 
@@ -321,12 +322,17 @@ async function executeTool(
       };
     }
     const r = route.data;
-    const preco = calcularPreco(ctx.tarifa, r.distancia_km, r.tempo_min);
+    // Preço fixo por bairro (tabela mob_tarifas_bairro, cadastro da central):
+    // se origem e destino caírem numa tarifa ativa, vale o preço fixo;
+    // senão, mantém o cálculo por km/min.
+    const tarifaFixa = await buscarTarifaBairro(supabase, r.origem.bairro, r.destino.bairro);
+    const preco = tarifaFixa ?? calcularPreco(ctx.tarifa, r.distancia_km, r.tempo_min);
     estado.origem = r.origem;
     estado.destino = r.destino;
     estado.distancia_km = r.distancia_km;
     estado.tempo_min = r.tempo_min;
     estado.preco = preco;
+    estado.tarifa_fixa = tarifaFixa != null;
     estado.etapa = "confirmacao";
     return {
       estado,
@@ -338,6 +344,7 @@ async function executeTool(
         tempo_min: r.tempo_min,
         preco,
         preco_formatado: `R$ ${formatBRL(preco)}`,
+        tarifa_fixa: tarifaFixa != null,
       },
     };
   }

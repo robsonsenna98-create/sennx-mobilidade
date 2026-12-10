@@ -4,7 +4,7 @@
 
 **Atendente: Eva.** A IA que atende as corridas é a **Eva**, a mesma agente do Sennx Evolutia (tom consultivo e cordial). Não há uma agente nova com outro nome. A oferta do Sennx (R$ 1.997) **não se aplica aqui**: neste projeto a Eva só atende corridas — coleta origem e destino, calcula preço, despacha ao motorista e confirma.
 
-**Status:** MVP (Fases 0–1) construído e validado em 2026-12-10; migration 0001 aplicada no Supabase sennx-evolutia (10 tabelas mob_* + 4 RPCs). GPS ao vivo implementado no código (ver §6) — falta aplicar a migration 0002 e fazer deploy das funções novas/alteradas. O módulo de estoque do CRM Solar continua pausado, aguardando as aprovações do Robson — este projeto não substitui aquele.
+**Status:** MVP (Fases 0–1) construído e validado em 2026-12-10; migration 0001 aplicada no Supabase sennx-evolutia (10 tabelas mob_* + 4 RPCs). GPS ao vivo implementado no código (ver §6) — falta aplicar a migration 0002 e fazer deploy das funções novas/alteradas. Cadastro de motoristas dentro da Central e preços fixos por bairro implementados no código em 2026-12-10 (ver §7) — falta aplicar a migration 0003 e fazer deploy do `mob-orchestrator`. O módulo de estoque do CRM Solar continua pausado, aguardando as aprovações do Robson — este projeto não substitui aquele.
 
 ---
 
@@ -161,3 +161,34 @@ Como funciona (igual a Uber/99): o celular do motorista envia a localização de
 - Preços finais e número de WhatsApp da central: **não fixar** — o cliente (empresa) cadastra dentro do próprio acesso dele (decisão de 2026-12-10).
 - Voz estilo Ana Talks (a Eva ligar para motorista/passageiro): pedido a confirmar, **não** construído neste MVP.
 - Robson pediu um vídeo explicativo de como o app vai funcionar — fazer quando o app estiver no ar.
+
+---
+
+## 7. Cadastro de motoristas na Central e preços por bairro (implementado no código em 2026-12-10, pedido do Robson)
+
+Pedido do Robson: dentro do acesso do cliente, a central cadastra os motoristas (com o número para receber a rota no WhatsApp do motorista) e configura os valores por bairro, como a Ana Telecomunicações faz com as configurações dela.
+
+### Cadastro de motoristas na Central
+- **Nova aba "Cadastro de motoristas" no Painel da Central** (além da aba "Motoristas online" e da "Aprovação de motoristas"): lista todos os motoristas cadastrados (nome, carro, placa, bairro base, telefone, status aprovado/pendente/bloqueado e online/offline) e formulário de cadastro com nome, telefone/WhatsApp, modelo e cor do veículo, placa, bairro base (com sugestão dos bairros da cobertura) e CPF/CNH opcionais.
+- Quem é cadastrado pela central **já entra aprovado** (não passa pela aprovação) e já pode receber corridas. Ativar/desativar na mesma lista (aprovado ↔ bloqueado).
+- O cadastro público `/motorista/cadastro` continua existindo (motorista se cadastra sozinho e cai em "pendente" para a central aprovar).
+- **Aviso ao motorista já existia e foi confirmado:** o `mob-dispatch` monta a oferta (origem, destino, distância, tempo, valor) com o link de aceitar/recusar (`/motorista?token=<token>`) e enfileira em `mob_fila_envio` para o **telefone cadastrado do motorista**; o `mob-sender` envia via Evolution/WhatsApp. Nenhuma mudança foi necessária no despacho.
+
+### Preços fixos por bairro
+- **Migration `supabase/migrations/0003_tarifas_bairro.sql` — escrita, NÃO aplicada** (aplicar no SQL Editor depois da 0002; é reaplicável). Cria a tabela `mob_tarifas_bairro` (origem_bairro, destino_bairro, preco_fixo, ativa, created_at) com RLS e grants no mesmo padrão das migrations anteriores, índice único no par de bairros (ignora maiúsculas/espaços) e check `preco_fixo > 0`. **A tabela começa vazia: nenhum valor padrão de tarifa é fixado** — o cliente cadastra os pares e os preços.
+- **Configurações > "Preços por bairro" no Painel da Central:** adicionar, editar, ativar/desativar e excluir tarifas (bairro de origem, bairro de destino, preço fixo). Os campos de bairro sugerem os bairros da cobertura e os bairros já usados nas corridas (lista livre — dá para digitar outro). Um par de bairros só tem uma tarifa.
+- **Cálculo do preço (`mob-orchestrator` + `_shared/mob.ts`):** ao calcular a corrida, o novo helper `buscarTarifaBairro` procura uma tarifa ativa para o par (origem_bairro, destino_bairro); se houver, **vale o preço fixo** no lugar do cálculo por km/min; senão, mantém o cálculo atual (base + por km + por minuto, com mínimo). A tool `calcular_corrida` devolve `tarifa_fixa: true/false` e a Eva avisa o passageiro quando o valor é o preço fechado do trajeto. O preço final continua sendo apresentado para confirmação do passageiro — nada é cobrado sem ele confirmar.
+
+### Arquivos
+- Migration `supabase/migrations/0003_tarifas_bairro.sql` (nova, não aplicada).
+- Funções: `supabase/functions/_shared/mob.ts` (`buscarTarifaBairro`, `normalizarBairro`), `supabase/functions/mob-orchestrator/index.ts` (usa a tarifa fixa no `calcular_corrida` e no prompt da Eva).
+- Frontend: `src/pages/Central.tsx` (aba "Cadastro de motoristas" e seção "Preços por bairro" em Configurações), `src/lib/mob.ts` (tipo `TarifaBairro`).
+
+### Validação feita
+- `npm run build` passa; `deno check` passa em `mob-orchestrator` e `_shared/mob.ts`.
+- Teste local da migration 0003 com pglite (12 casos, 12 PASS): aplicável 2x sem erro; tabela começa vazia; consulta por par de bairros (exata, sem diferenciar maiúsculas/espaços e direcional); tarifa desativada não vale; par duplicado rejeitado pelo índice único; preço 0 rejeitado; RLS ligada e policy da central existe.
+
+### Falta para funcionar de ponta a ponta
+1. Aplicar a migration 0003 no SQL Editor do projeto Supabase sennx-evolutia (depois da 0002).
+2. Deploy do `mob-orchestrator` (alterado) no mesmo projeto.
+3. Teste real: cadastrar uma tarifa por bairro na Central, pedir uma corrida naquele trajeto pelo WhatsApp e confirmar que a Eva cobra o preço fixo; cadastrar um motorista na Central e confirmar que ele recebe a oferta no WhatsApp dele.

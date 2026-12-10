@@ -97,6 +97,46 @@ export function calcularPreco(
   return Math.round(Math.max(tarifa.minimo, valor) * 100) / 100;
 }
 
+/** Normaliza bairro para comparação (tira espaços e ignora maiúsculas). */
+export function normalizarBairro(bairro: string | null | undefined): string {
+  return (bairro ?? "").trim().toLowerCase();
+}
+
+/**
+ * Preço fixo por bairro (migration 0003, tabela mob_tarifas_bairro).
+ * Se origem e destino caírem numa tarifa ativa, vale o preço fixo no lugar
+ * do cálculo por km/min. A tabela é pequena (cadastro da central), então
+ * busca as ativas e compara em JS — evita depender de sintaxe SQL no client.
+ * Retorna null quando não há tarifa para o par (aí vale calcularPreco).
+ */
+export async function buscarTarifaBairro(
+  supabase: any,
+  origemBairro: string | null | undefined,
+  destinoBairro: string | null | undefined,
+): Promise<number | null> {
+  const origem = normalizarBairro(origemBairro);
+  const destino = normalizarBairro(destinoBairro);
+  if (!origem || !destino) return null;
+  const { data, error } = await supabase
+    .from("mob_tarifas_bairro")
+    .select("origem_bairro, destino_bairro, preco_fixo")
+    .eq("ativa", true);
+  if (error) {
+    console.error("[mob] Erro ao buscar tarifa por bairro:", error);
+    return null;
+  }
+  for (const row of data ?? []) {
+    if (
+      normalizarBairro(row.origem_bairro) === origem &&
+      normalizarBairro(row.destino_bairro) === destino
+    ) {
+      const preco = Number(row.preco_fixo);
+      return Number.isFinite(preco) && preco > 0 ? preco : null;
+    }
+  }
+  return null;
+}
+
 export function formatBRL(valor: number | null | undefined): string {
   if (valor === null || valor === undefined || Number.isNaN(valor)) return "—";
   return valor.toFixed(2).replace(".", ",");
