@@ -22,6 +22,7 @@ import {
   Phone,
   Play,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
   Settings2,
@@ -55,9 +56,15 @@ import {
   type OperacaoStatus,
   type Tarifa,
   type TarifaBairro,
+  type WhatsappConfig,
 } from '../lib/mob';
 
 const STATUS_AO_VIVO = ['solicitada', 'despachada', 'aceita', 'a_caminho', 'cheguei', 'em_andamento'];
+
+/** Edge function mob-whatsapp (verify_jwt = false): chamada com a chave publicável. */
+const WHATSAPP_FUNCTION_URL =
+  `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/mob-whatsapp`;
+const WHATSAPP_ANON_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
 
 const STATUS_HISTORICO = [
   'solicitada',
@@ -330,11 +337,12 @@ async function buscarConfig(): Promise<{
   tarifa: Tarifa;
   cobertura: Cobertura;
   appUrl: string;
+  whatsapp: WhatsappConfig;
 }> {
   const { data, error } = await supabase
     .from('mob_config')
     .select('key, value')
-    .in('key', ['tarifa', 'cobertura', 'app_url']);
+    .in('key', ['tarifa', 'cobertura', 'app_url', 'whatsapp']);
   if (error) throw error;
   const tarifa =
     (data?.find((r) => r.key === 'tarifa')?.value as Tarifa | undefined) ??
@@ -352,7 +360,10 @@ async function buscarConfig(): Promise<{
     ({ cidade: 'Marataízes/ES', bairros: [] } as Cobertura);
   const appUrl =
     (data?.find((r) => r.key === 'app_url')?.value as string | undefined) ?? '';
-  return { tarifa, cobertura, appUrl };
+  const whatsapp =
+    (data?.find((r) => r.key === 'whatsapp')?.value as WhatsappConfig | undefined) ??
+    ({ numero_central: null, instancia: 'sennx-mobilidade' } as WhatsappConfig);
+  return { tarifa, cobertura, appUrl, whatsapp };
 }
 
 function CartaoCorrida({
@@ -1274,14 +1285,37 @@ export default function Central() {
   const [appUrlForm, setAppUrlForm] = useState('');
   const [salvandoConfig, setSalvandoConfig] = useState(false);
 
+  // --- WhatsApp da operação (Configurações) ---
+  const [whatsappForm, setWhatsappForm] = useState('');
+  const [whatsappAtual, setWhatsappAtual] = useState<WhatsappConfig | null>(null);
+  const [whatsappStatus, setWhatsappStatus] = useState<{
+    existe: boolean;
+    conectado: boolean;
+    estado: string;
+    numero_conectado: string | null;
+    qr_code: string | null;
+  } | null>(null);
+  const [whatsappCarregando, setWhatsappCarregando] = useState(false);
+  const [whatsappErro, setWhatsappErro] = useState<string | null>(null);
+
   useEffect(() => {
     if (config.data && tarifaForm === null) {
       setTarifaForm(config.data.tarifa);
       setCoberturaForm(config.data.cobertura);
       setBairrosTexto((config.data.cobertura.bairros ?? []).join(', '));
       setAppUrlForm(config.data.appUrl ?? '');
+      setWhatsappForm(config.data.whatsapp.numero_central ?? '');
+      setWhatsappAtual(config.data.whatsapp);
     }
   }, [config.data, tarifaForm]);
+
+  // Carrega o status do WhatsApp ao abrir a aba Configurações.
+  useEffect(() => {
+    if (aba === 'config' && config.data && whatsappStatus === null) {
+      void chamarWhatsapp('status');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aba, config.data]);
 
   // --- Status da operação (Configurações) ---
   const [operacaoForm, setOperacaoForm] = useState<OperacaoStatus | null>(null);
@@ -1304,10 +1338,26 @@ export default function Central() {
         .map((b) => b.trim())
         .filter(Boolean),
     };
+    // Número principal da operação: só dígitos, com DDI 55 quando faltar.
+    const digitosNumero = whatsappForm.replace(/\D/g, '');
+    const numeroCentralSalvar =
+      digitosNumero.length === 0
+        ? null
+        : digitosNumero.startsWith('55')
+          ? digitosNumero
+          : `55${digitosNumero}`;
     const { error } = await supabase.from('mob_config').upsert([
       { key: 'tarifa', value: tarifaForm },
       { key: 'cobertura', value: coberturaSalvar },
       { key: 'app_url', value: appUrlForm.trim() },
+      {
+        key: 'whatsapp',
+        value: {
+          ...(whatsappAtual ?? { instancia: 'sennx-mobilidade' }),
+          numero_central: numeroCentralSalvar,
+          instancia: 'sennx-mobilidade',
+        },
+      },
     ]);
     setSalvandoConfig(false);
     if (error) {
@@ -1317,6 +1367,52 @@ export default function Central() {
     setCoberturaForm(coberturaSalvar);
     setAviso('Configurações salvas.');
     queryClient.invalidateQueries({ queryKey: ['mob-config'] });
+  }
+
+  /** Chama a edge function mob-whatsapp (status / connect / disconnect). */
+  async function chamarWhatsapp(acao: 'status' | 'connect' | 'disconnect') {
+    setWhatsappCarregando(true);
+    setWhatsappErro(null);
+    try {
+      const resp = await fetch(WHATSAPP_FUNCTION_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: WHATSAPP_ANON_KEY,
+          Authorization: `Bearer ${WHATSAPP_ANON_KEY}`,
+        },
+        body: JSON.stringify({ action: acao }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+        existe?: boolean;
+        conectado?: boolean;
+        estado?: string;
+        numero_conectado?: string | null;
+        qr_code?: string | null;
+      };
+      if (!resp.ok || data.success === false) {
+        setWhatsappErro(data.error ?? 'Não foi possível falar com o WhatsApp.');
+        return;
+      }
+      setWhatsappStatus({
+        existe: data.existe ?? false,
+        conectado: data.conectado ?? false,
+        estado: data.estado ?? '',
+        numero_conectado: data.numero_conectado ?? null,
+        qr_code: data.qr_code ?? null,
+      });
+      if (acao === 'disconnect') setAviso('WhatsApp desconectado.');
+      if (acao === 'connect' && data.conectado) {
+        setAviso('WhatsApp já estava conectado.');
+      }
+      queryClient.invalidateQueries({ queryKey: ['mob-config'] });
+    } catch {
+      setWhatsappErro('Não foi possível falar com o WhatsApp. Tente novamente.');
+    } finally {
+      setWhatsappCarregando(false);
+    }
   }
 
   // --- Cadastro de motoristas (aba própria) ---
@@ -3069,6 +3165,117 @@ export default function Central() {
                       Usada para montar o link de acompanhamento enviado ao passageiro
                       (/acompanhar?id=…).
                     </p>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                  <h3 className="font-medium">WhatsApp</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Número principal da operação e conexão da Eva. É neste número
+                    que os passageiros falam com a Eva e recebem as corridas.
+                  </p>
+                  <div className="mt-4 space-y-3">
+                    <label className="block text-sm font-medium">
+                      Número principal da operação (WhatsApp)
+                      <input
+                        type="tel"
+                        placeholder="(28) 99252-9679"
+                        value={whatsappForm}
+                        onChange={(e) => setWhatsappForm(e.target.value)}
+                        className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      />
+                    </label>
+                    <p className="text-xs text-muted-foreground">
+                      Salvo junto com as outras configurações no botão “Salvar
+                      configurações”.
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={cn(
+                          'rounded-full px-2 py-0.5 text-xs font-medium',
+                          whatsappStatus?.conectado
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800',
+                        )}
+                      >
+                        {whatsappCarregando
+                          ? 'Verificando…'
+                          : whatsappStatus?.conectado
+                            ? 'Conectado'
+                            : 'Desconectado'}
+                      </span>
+                      <p className="text-sm text-muted-foreground">
+                        Instância sennx-mobilidade
+                        {whatsappStatus?.numero_conectado
+                          ? ` · ${whatsappStatus.numero_conectado}`
+                          : ''}
+                      </p>
+                    </div>
+                    {whatsappErro && (
+                      <p className="text-sm text-destructive">{whatsappErro}</p>
+                    )}
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={whatsappCarregando}
+                        onClick={() => void chamarWhatsapp('connect')}
+                        className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                      >
+                        {whatsappCarregando ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <QrCode className="h-4 w-4" />
+                        )}
+                        Conectar WhatsApp
+                      </button>
+                      <button
+                        type="button"
+                        disabled={whatsappCarregando}
+                        onClick={() => void chamarWhatsapp('status')}
+                        className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-accent disabled:opacity-60"
+                      >
+                        <RefreshCw className="h-4 w-4" /> Atualizar status
+                      </button>
+                      {whatsappStatus?.conectado && (
+                        <button
+                          type="button"
+                          disabled={whatsappCarregando}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                'Desconectar o WhatsApp da operação? A Eva para de atender até reconectar.',
+                              )
+                            ) {
+                              void chamarWhatsapp('disconnect');
+                            }
+                          }}
+                          className="inline-flex items-center gap-2 rounded-md border border-destructive/40 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 disabled:opacity-60"
+                        >
+                          <X className="h-4 w-4" /> Desconectar
+                        </button>
+                      )}
+                    </div>
+
+                    {whatsappStatus?.qr_code && (
+                      <div className="rounded-xl border border-dashed border-border p-4 text-center">
+                        <img
+                          src={whatsappStatus.qr_code}
+                          alt="QR Code do WhatsApp"
+                          className="mx-auto h-56 w-56 rounded-md border border-border bg-white"
+                        />
+                        <p className="mt-3 text-sm font-medium">
+                          Escaneie com o WhatsApp do telefone da operação
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          No celular da operação: WhatsApp → Aparelhos conectados
+                          → Conectar um aparelho. O QR expira rápido — se vencer,
+                          clique em Conectar WhatsApp novamente e depois em
+                          Atualizar status.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
 

@@ -61,10 +61,18 @@ export interface Tarifa {
   taxa_noturna_pct: number;
 }
 
+export interface WhatsappConfig {
+  numero_central: string | null;
+  instancia: string;
+  /** true quando a instância está com estado open na Evolution (atualizado por mob-whatsapp). */
+  conectado?: boolean;
+  observacao?: string;
+}
+
 export interface MobConfig {
   tarifa: Tarifa;
   cobertura: { cidade: string; bairros: string[] };
-  whatsapp: { numero_central: string | null; instancia: string };
+  whatsapp: WhatsappConfig;
   /** Quando true, a Eva não responde automaticamente (a central assume). */
   eva_pausada: boolean;
 }

@@ -172,6 +172,15 @@ export interface Cobertura {
   bairros: string[];
 }
 
+/** WhatsApp da operação (mob_config 'whatsapp'). */
+export interface WhatsappConfig {
+  numero_central: string | null;
+  instancia: string;
+  /** true quando a instância está com estado open na Evolution (atualizado por mob-whatsapp). */
+  conectado?: boolean;
+  observacao?: string;
+}
+
 /** Preço fixo por par de bairros (migration 0003, tabela mob_tarifas_bairro). */
 export interface TarifaBairro {
   id: string;

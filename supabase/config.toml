@@ -11,3 +11,6 @@ verify_jwt = false
 
 [functions.mob-tracking]
 verify_jwt = false
+
+[functions.mob-whatsapp]
+verify_jwt = false
