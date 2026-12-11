@@ -11,6 +11,7 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Copy,
   Hand,
   LayoutDashboard,
   Loader2,
@@ -25,6 +26,7 @@ import {
   QrCode,
   RefreshCw,
   Search,
+  Send,
   Settings2,
   ShieldCheck,
   Trash2,
@@ -36,6 +38,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../integrations/supabase/client';
 import MapaCorrida from '../components/MapaCorrida';
+import ThemeToggle from '../components/ThemeToggle';
 import { usePosicaoMotorista } from '../hooks/usePosicaoMotorista';
 import { cn, formatBRL, formatDateTime } from '../lib/utils';
 import {
@@ -55,6 +58,7 @@ import {
   type MensagemConversa,
   type Motorista,
   type OperacaoStatusInfo,
+  type PagamentoConfig,
   type Tarifa,
   type TarifaBairro,
   type WhatsappConfig,
@@ -114,7 +118,7 @@ type Aba =
 const ABAS: { id: Aba; rotulo: string; icone: React.ReactNode }[] = [
   { id: 'dashboard', rotulo: 'Dashboard', icone: <LayoutDashboard className="h-4 w-4" /> },
   { id: 'ao-vivo', rotulo: 'Corridas ao vivo', icone: <CarTaxiFront className="h-4 w-4" /> },
-  { id: 'motoristas', rotulo: 'Motoristas online', icone: <Car className="h-4 w-4" /> },
+  { id: 'motoristas', rotulo: 'Motoristas', icone: <Car className="h-4 w-4" /> },
   { id: 'cadastro-motoristas', rotulo: 'Cadastro de motoristas', icone: <UserPlus className="h-4 w-4" /> },
   { id: 'historico', rotulo: 'Histórico', icone: <Clock className="h-4 w-4" /> },
   { id: 'aprovacao', rotulo: 'Aprovação de motoristas', icone: <UserCheck className="h-4 w-4" /> },
@@ -138,12 +142,11 @@ async function buscarCorridasAoVivo(): Promise<Corrida[]> {
   return (data ?? []) as unknown as Corrida[];
 }
 
-async function buscarMotoristasOnline(): Promise<Motorista[]> {
+async function buscarMotoristasAprovados(): Promise<Motorista[]> {
   const { data, error } = await supabase
     .from('mob_motoristas')
     .select('*')
     .eq('status', 'aprovado')
-    .eq('online', true)
     .order('nome');
   if (error) throw error;
   return (data ?? []) as Motorista[];
@@ -339,11 +342,12 @@ async function buscarConfig(): Promise<{
   cobertura: Cobertura;
   appUrl: string;
   whatsapp: WhatsappConfig;
+  pagamento: PagamentoConfig;
 }> {
   const { data, error } = await supabase
     .from('mob_config')
     .select('key, value')
-    .in('key', ['tarifa', 'cobertura', 'app_url', 'whatsapp']);
+    .in('key', ['tarifa', 'cobertura', 'app_url', 'whatsapp', 'pagamento']);
   if (error) throw error;
   const tarifa =
     (data?.find((r) => r.key === 'tarifa')?.value as Tarifa | undefined) ??
@@ -364,7 +368,10 @@ async function buscarConfig(): Promise<{
   const whatsapp =
     (data?.find((r) => r.key === 'whatsapp')?.value as WhatsappConfig | undefined) ??
     ({ numero_central: null, instancia: 'sennx-mobilidade' } as WhatsappConfig);
-  return { tarifa, cobertura, appUrl, whatsapp };
+  const pagamento =
+    (data?.find((r) => r.key === 'pagamento')?.value as PagamentoConfig | undefined) ??
+    ({ pix_chave: null, pix_recebedor: null } as PagamentoConfig);
+  return { tarifa, cobertura, appUrl, whatsapp, pagamento };
 }
 
 function CartaoCorrida({
@@ -606,7 +613,7 @@ export default function Central() {
   const [aviso, setAviso] = useState<string | null>(null);
   const [erroGeral, setErroGeral] = useState<string | null>(null);
 
-  // Detalhe do motorista (aba Motoristas online): id do motorista selecionado.
+  // Detalhe do motorista (aba Motoristas): id do motorista selecionado.
   const [motoristaDetalheId, setMotoristaDetalheId] = useState<string | null>(null);
   // Controles: conversa aberta e corrida em redistribuição.
   const [conversaAbertaId, setConversaAbertaId] = useState<string | null>(null);
@@ -650,7 +657,7 @@ export default function Central() {
   });
   const online = useQuery({
     queryKey: ['mob-motoristas-online'],
-    queryFn: buscarMotoristasOnline,
+    queryFn: buscarMotoristasAprovados,
     refetchInterval: 15_000,
     enabled: autenticado === true,
   });
@@ -926,8 +933,7 @@ export default function Central() {
     },
   });
 
-  const salvarTarifaBairro = useMutation({
-    mutationFn: async (dados: {
+  const salvarTarifaBairro = useMutation({    mutationFn: async (dados: {
       id: string | null;
       origem_bairro: string;
       destino_bairro: string;
@@ -1078,11 +1084,6 @@ export default function Central() {
     };
   }, [dashboardCorridas.data]);
 
-  const motoristasAprovados = useMemo(
-    () => (todosMotoristas.data ?? []).filter((m) => m.status === 'aprovado').length,
-    [todosMotoristas.data],
-  );
-
   const tarifasDashboard = useMemo(
     () => (tarifasBairro.data ?? []).filter((t) => t.ativa).slice(0, 6),
     [tarifasBairro.data],
@@ -1214,7 +1215,7 @@ export default function Central() {
       const hora = formatDateTime(chave);
       if (corridas.length > motoristasLivres) {
         avisos.push(
-          `${corridas.length} corrida(s) agendada(s) por volta das ${hora} para apenas ${motoristasLivres} motorista(s) aprovado(s) e online — avise a central: pode faltar motorista.`,
+          `${corridas.length} corrida(s) agendada(s) por volta das ${hora} para apenas ${motoristasLivres} motorista(s) aprovado(s) disponível(is) — avise a central: pode faltar motorista.`,
         );
       }
       const porMotorista = new Map<string, number>();
@@ -1270,6 +1271,10 @@ export default function Central() {
   // --- WhatsApp da operação (Configurações) ---
   const [whatsappForm, setWhatsappForm] = useState('');
   const [whatsappAtual, setWhatsappAtual] = useState<WhatsappConfig | null>(null);
+
+  // --- Pagamento Pix (Configurações) ---
+  const [pixChaveForm, setPixChaveForm] = useState('');
+  const [pixRecebedorForm, setPixRecebedorForm] = useState('');
   const [whatsappStatus, setWhatsappStatus] = useState<{
     existe: boolean;
     conectado: boolean;
@@ -1288,6 +1293,8 @@ export default function Central() {
       setAppUrlForm(config.data.appUrl ?? '');
       setWhatsappForm(config.data.whatsapp.numero_central ?? '');
       setWhatsappAtual(config.data.whatsapp);
+      setPixChaveForm(config.data.pagamento.pix_chave ?? '');
+      setPixRecebedorForm(config.data.pagamento.pix_recebedor ?? '');
     }
   }, [config.data, tarifaForm]);
 
@@ -1330,6 +1337,13 @@ export default function Central() {
           ...(whatsappAtual ?? { instancia: 'sennx-mobilidade' }),
           numero_central: numeroCentralSalvar,
           instancia: 'sennx-mobilidade',
+        },
+      },
+      {
+        key: 'pagamento',
+        value: {
+          pix_chave: pixChaveForm.trim() || null,
+          pix_recebedor: pixRecebedorForm.trim() || null,
         },
       },
     ]);
@@ -1517,6 +1531,7 @@ export default function Central() {
                 {emailUsuario}
               </span>
             )}
+            <ThemeToggle />
             <button
               type="button"
               onClick={sair}
@@ -1554,7 +1569,7 @@ export default function Central() {
 
       <main className="mx-auto max-w-6xl px-4 py-6">
         {operacaoBloqueada && (
-          <div className="mb-4 flex items-start gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm font-medium text-red-800">
+          <div className="mb-4 flex items-start gap-2 rounded-md border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-950/70 px-3 py-2 text-sm font-medium text-red-800 dark:text-red-200">
             <Ban className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
               Operação bloqueada por inadimplência — novas corridas suspensas. Fale com o
@@ -1563,7 +1578,7 @@ export default function Central() {
           </div>
         )}
         {aviso && (
-          <div className="mb-4 flex items-start gap-2 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          <div className="mb-4 flex items-start gap-2 rounded-md border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/70 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-200">
             <Check className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{aviso}</span>
             <button type="button" onClick={() => setAviso(null)} className="ml-auto">
@@ -1586,7 +1601,7 @@ export default function Central() {
             <h2 className="mb-1 text-lg font-semibold">Painel da Central • Visão do Cliente</h2>
             <p className="mb-4 text-sm text-muted-foreground">
               {config.data?.cobertura.cidade ?? 'Central de corridas'} · visão do dia da empresa:
-              corridas, receita e motoristas online.
+              corridas, receita e motoristas.
             </p>
             {(dashboardCorridas.isLoading || online.isLoading) && (
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -1603,13 +1618,13 @@ export default function Central() {
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
                     <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-100 text-teal-700">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-100 dark:bg-teal-900/50 text-teal-700 dark:text-teal-300">
                         <CarTaxiFront className="h-5 w-5" />
                       </span>
                       Corridas hoje
                     </p>
                     <p className="mt-2 text-3xl font-bold">{dashboard.corridasDia}</p>
-                    <p className="mt-1 text-xs font-medium text-emerald-600">
+                    <p className="mt-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
                       {dashboard.corridasUltimas2h > 0
                         ? `+${dashboard.corridasUltimas2h} nas últimas 2h ↑`
                         : 'nenhuma corrida nas últimas 2h'}
@@ -1617,7 +1632,7 @@ export default function Central() {
                   </div>
                   <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
                     <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-100 text-teal-700">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-100 dark:bg-teal-900/50 text-teal-700 dark:text-teal-300">
                         <Wallet className="h-5 w-5" />
                       </span>
                       Receita hoje
@@ -1625,7 +1640,7 @@ export default function Central() {
                     <p className="mt-2 text-3xl font-bold text-primary">
                       {formatBRL(dashboard.faturamentoDia)}
                     </p>
-                    <p className="mt-1 text-xs font-medium text-emerald-600">
+                    <p className="mt-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
                       {dashboard.variacaoReceitaPct !== null
                         ? `${dashboard.variacaoReceitaPct >= 0 ? '+' : ''}${dashboard.variacaoReceitaPct}% vs. ontem`
                         : 'sem receita ontem para comparar'}
@@ -1633,16 +1648,14 @@ export default function Central() {
                   </div>
                   <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
                     <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-100 text-teal-700">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-100 dark:bg-teal-900/50 text-teal-700 dark:text-teal-300">
                         <Users className="h-5 w-5" />
                       </span>
-                      Motoristas Online
+                      Motoristas
                     </p>
                     <p className="mt-2 text-3xl font-bold">{online.data?.length ?? 0}</p>
-                    <p className="mt-1 text-xs font-medium text-emerald-600">
-                      {motoristasAprovados > 0
-                        ? `de ${motoristasAprovados} conectados`
-                        : 'aprovados e online agora'}
+                    <p className="mt-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                      aprovados disponíveis para corridas
                     </p>
                   </div>
                 </div>
@@ -1658,7 +1671,7 @@ export default function Central() {
                         <button
                           type="button"
                           onClick={() => setAba('historico')}
-                          className="rounded-full bg-teal-100 px-3 py-1 text-xs font-medium text-teal-800 hover:bg-teal-200"
+                          className="rounded-full bg-teal-100 dark:bg-teal-900/50 px-3 py-1 text-xs font-medium text-teal-800 dark:text-teal-200 hover:bg-teal-200 dark:bg-teal-800"
                         >
                           Ver todas →
                         </button>
@@ -1753,12 +1766,12 @@ export default function Central() {
                           Motoristas
                         </h3>
                         <span className="rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white">
-                          {online.data?.length ?? 0} Online
+                          {online.data?.length ?? 0} disponíveis
                         </span>
                       </div>
                       {(online.data ?? []).length === 0 ? (
                         <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
-                          Nenhum motorista aprovado está online agora.
+                          Nenhum motorista aprovado cadastrado.
                         </p>
                       ) : (
                         <div className="overflow-x-auto">
@@ -1782,8 +1795,8 @@ export default function Central() {
                                       .join(' · ') || '—'}
                                   </td>
                                   <td className="py-2">
-                                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
-                                      Online
+                                    <span className="rounded-full bg-emerald-100 dark:bg-emerald-900/50 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+                                      Aprovado
                                     </span>
                                   </td>
                                 </tr>
@@ -1798,8 +1811,8 @@ export default function Central() {
                           onClick={() => setAba('motoristas')}
                           className="mt-3 text-xs font-medium text-primary hover:underline"
                         >
-                          e mais {(online.data?.length ?? 0) - 5} online — ver na aba Motoristas
-                          online →
+                          e mais {(online.data?.length ?? 0) - 5} disponíveis — ver na aba Motoristas
+                          →
                         </button>
                       )}
                     </div>
@@ -1990,7 +2003,7 @@ export default function Central() {
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">
                   Sem motorista escolhido, a central procura sozinha o próximo
-                  motorista livre. Só aparecem motoristas aprovados e online.
+                  motorista livre. Só aparecem motoristas aprovados.
                 </p>
               </div>
             )}
@@ -2000,7 +2013,7 @@ export default function Central() {
         {aba === 'motoristas' && (
           <section>
             <h2 className="mb-4 text-lg font-semibold">
-              Motoristas online ({online.data?.length ?? 0})
+              Motoristas ({online.data?.length ?? 0})
             </h2>
             {online.isLoading && (
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -2014,7 +2027,7 @@ export default function Central() {
             )}
             {online.data && online.data.length === 0 && (
               <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-                Nenhum motorista aprovado está online agora.
+                Nenhum motorista aprovado cadastrado.
               </p>
             )}
             {(online.data ?? []).some((m) => m.lat != null && m.lng != null) && (
@@ -2036,7 +2049,7 @@ export default function Central() {
                   altura="320px"
                 />
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Motoristas online com localização ativa (atualiza a cada 15s).
+                  Motoristas com localização ativa (atualiza a cada 15s).
                 </p>
               </div>
             )}
@@ -2114,7 +2127,7 @@ export default function Central() {
                             </div>
                             <div className="rounded-lg border border-border p-3">
                               <p className="text-xs text-muted-foreground">Concluídas</p>
-                              <p className="mt-1 text-2xl font-bold text-emerald-600">
+                              <p className="mt-1 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
                                 {motoristaDetalhe.concluidas}
                               </p>
                             </div>
@@ -2323,10 +2336,10 @@ export default function Central() {
                       className={cn(
                         'rounded-full px-2 py-0.5 text-xs font-medium',
                         m.status === 'aprovado'
-                          ? 'bg-emerald-100 text-emerald-800'
+                          ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200'
                           : m.status === 'pendente'
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-red-100 text-red-800',
+                            ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200'
+                            : 'bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200',
                       )}
                     >
                       {m.status === 'aprovado'
@@ -2334,7 +2347,6 @@ export default function Central() {
                         : m.status === 'pendente'
                           ? 'Pendente'
                           : 'Bloqueado'}
-                      {m.status === 'aprovado' && (m.online ? ' · online' : ' · offline')}
                     </span>
                   </div>
                   <p className="mt-2 text-sm text-muted-foreground">
@@ -2468,8 +2480,8 @@ export default function Central() {
                       className={cn(
                         'rounded-full px-2 py-0.5 text-xs font-medium',
                         m.status === 'pendente'
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-red-100 text-red-800',
+                          ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200'
+                          : 'bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200',
                       )}
                     >
                       {m.status === 'pendente' ? 'Pendente' : 'Bloqueado'}
@@ -2559,7 +2571,7 @@ export default function Central() {
                 {conflitosAgendamento.map((aviso, i) => (
                   <div
                     key={i}
-                    className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800"
+                    className="flex items-start gap-2 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/70 px-3 py-2 text-sm text-amber-800 dark:text-amber-200"
                   >
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                     <span>{aviso}</span>
@@ -2650,7 +2662,7 @@ export default function Central() {
                   </div>
                   <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
                     <p className="text-sm text-muted-foreground">Lucro líquido — mês</p>
-                    <p className="mt-1 text-3xl font-bold text-emerald-600">
+                    <p className="mt-1 text-3xl font-bold text-emerald-600 dark:text-emerald-400">
                       {formatBRL(financeiro.lucroLiquidoMes)}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
@@ -2885,8 +2897,8 @@ export default function Central() {
                     className={cn(
                       'rounded-full px-2 py-0.5 text-xs font-medium',
                       evaPausada.data
-                        ? 'bg-red-100 text-red-800'
-                        : 'bg-emerald-100 text-emerald-800',
+                        ? 'bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200'
+                        : 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200',
                     )}
                   >
                     {evaPausada.data ? 'Pausada' : 'Ativa'}
@@ -2945,8 +2957,8 @@ export default function Central() {
                         className={cn(
                           'rounded-full px-2 py-0.5 text-xs font-medium',
                           conv.atendimento_humano
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-emerald-100 text-emerald-800',
+                            ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200'
+                            : 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200',
                         )}
                       >
                         {conv.atendimento_humano ? 'Com o operador' : 'Com a Eva'}
@@ -3169,8 +3181,8 @@ export default function Central() {
                         className={cn(
                           'rounded-full px-2 py-0.5 text-xs font-medium',
                           whatsappStatus?.conectado
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800',
+                            ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200'
+                            : 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200',
                         )}
                       >
                         {whatsappCarregando
@@ -3250,6 +3262,40 @@ export default function Central() {
                         </p>
                       </div>
                     )}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                  <h3 className="font-medium">Pagamento Pix</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    É o dono da empresa quem cadastra a chave dele. O QR e o
+                    copia e cola da corrida são gerados com essa chave.
+                  </p>
+                  <div className="mt-4 space-y-3">
+                    <label className="block text-sm font-medium">
+                      Chave Pix para recebimento
+                      <input
+                        type="text"
+                        placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória"
+                        value={pixChaveForm}
+                        onChange={(e) => setPixChaveForm(e.target.value)}
+                        className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      />
+                    </label>
+                    <label className="block text-sm font-medium">
+                      Nome do recebedor
+                      <input
+                        type="text"
+                        placeholder="Nome da empresa"
+                        value={pixRecebedorForm}
+                        onChange={(e) => setPixRecebedorForm(e.target.value)}
+                        className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      />
+                    </label>
+                    <p className="text-xs text-muted-foreground">
+                      Salvo junto com as outras configurações no botão “Salvar
+                      configurações”.
+                    </p>
                   </div>
                 </div>
 
@@ -3394,8 +3440,8 @@ export default function Central() {
                             className={cn(
                               'rounded-md border px-2.5 py-1.5 text-xs font-medium disabled:opacity-60',
                               t.ativa
-                                ? 'border-amber-300 text-amber-800 hover:bg-amber-50'
-                                : 'border-emerald-300 text-emerald-800 hover:bg-emerald-50',
+                                ? 'border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:bg-amber-950/70'
+                                : 'border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-50 dark:bg-emerald-950/70',
                             )}
                           >
                             {t.ativa ? 'Desativar' : 'Ativar'}
@@ -3452,8 +3498,8 @@ export default function Central() {
                       className={cn(
                         'rounded-full px-2 py-0.5 text-xs font-medium',
                         operacaoStatus.data.status === 'bloqueada'
-                          ? 'bg-red-100 text-red-800'
-                          : 'bg-emerald-100 text-emerald-800',
+                          ? 'bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200'
+                          : 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200',
                       )}
                     >
                       {OPERACAO_STATUS_LABEL[operacaoStatus.data.status]}
@@ -3502,7 +3548,7 @@ export default function Central() {
                   <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
                     <Check className="h-4 w-4" /> Concluídas
                   </p>
-                  <p className="mt-1 text-3xl font-bold text-emerald-600">
+                  <p className="mt-1 text-3xl font-bold text-emerald-600 dark:text-emerald-400">
                     {resumoDia.concluidas}
                   </p>
                 </div>

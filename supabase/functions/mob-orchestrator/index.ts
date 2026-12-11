@@ -10,7 +10,9 @@
 // { etapa: saudacao|origem|destino|passageiros|agendamento|confirmacao|concluida,
 //   origem?: {texto,lat,lng,bairro}, destino?: {...},
 //   distancia_km?, tempo_min?, preco?, preco_noturno_aplicado?,
-//   tarifa_fixa?, qtd_passageiros?, agendada_para?, corrida_id? }
+//   tarifa_fixa?, qtd_passageiros?, agendada_para?, corrida_id?,
+//   forma_pagamento?: 'pix' | 'dinheiro' (perguntada antes de confirmar;
+//   null = não informado, o pagamento segue como Pix por padrão) }
 //
 // Regras duras (não dependem do prompt — estão no código):
 // - confirmar_corrida / agendar_corrida NUNCA criam corrida sem
@@ -38,6 +40,7 @@ import {
   calcularPreco,
   corsHeaders,
   enqueueMessage,
+  enviarLinkAcompanhamento,
   formatBRL,
   getMobConfig,
   getOperacaoStatus,
@@ -111,7 +114,7 @@ const confirmarCorridaTool = {
   function: {
     name: "confirmar_corrida",
     description:
-      "Confirmar a corrida que já teve preço apresentado ao passageiro. Use SÓ quando o passageiro confirmar explicitamente (sim, confirmo, pode chamar, ok, beleza) DEPOIS de ter recebido origem, destino e preço. O sistema verifica a disponibilidade real antes de criar: se não houver motorista livre, a corrida NÃO é criada e a tool avisa — nesse caso ofereça agendar para outro horário. Passe qtd_passageiros e agendada_para se souber (agendada_para só quando a corrida for para outra data/hora).",
+      "Confirmar a corrida que já teve preço apresentado ao passageiro. Use SÓ quando o passageiro confirmar explicitamente (sim, confirmo, pode chamar, ok, beleza) DEPOIS de ter recebido origem, destino e preço E de ter informado a forma de pagamento (Pix ou dinheiro — pergunte antes de confirmar). O sistema verifica a disponibilidade real antes de criar: se não houver motorista livre, a corrida NÃO é criada e a tool avisa — nesse caso ofereça agendar para outro horário. Passe qtd_passageiros e agendada_para se souber (agendada_para só quando a corrida for para outra data/hora). Passe forma_pagamento com o valor informado pelo passageiro ('pix' ou 'dinheiro'); omita se ele não informou.",
     parameters: {
       type: "object",
       properties: {
@@ -122,6 +125,11 @@ const confirmarCorridaTool = {
         agendada_para: {
           type: "string",
           description: "Data/hora da corrida em ISO 8601 quando for agendada. Omita para corrida imediata (para agora).",
+        },
+        forma_pagamento: {
+          type: "string",
+          enum: ["pix", "dinheiro"],
+          description: "Forma de pagamento informada pelo passageiro: 'pix' ou 'dinheiro'. Omita se ele não informou.",
         },
       },
       required: [],
@@ -134,7 +142,7 @@ const agendarCorridaTool = {
   function: {
     name: "agendar_corrida",
     description:
-      "Agendar uma corrida para outra data/hora (não é para agora). Use quando o passageiro confirmar uma corrida agendada, DEPOIS de ter recebido origem, destino e preço. O sistema verifica a disponibilidade naquele horário antes de criar: se não houver motorista livre, a corrida NÃO é criada — ofereça outro horário. A corrida agendada NÃO chama o motorista na hora; o despacho acontece perto do horário.",
+      "Agendar uma corrida para outra data/hora (não é para agora). Use quando o passageiro confirmar uma corrida agendada, DEPOIS de ter recebido origem, destino e preço E de ter informado a forma de pagamento (Pix ou dinheiro — pergunte antes de confirmar). O sistema verifica a disponibilidade naquele horário antes de criar: se não houver motorista livre, a corrida NÃO é criada — ofereça outro horário. A corrida agendada NÃO chama o motorista na hora; o despacho acontece perto do horário. Passe forma_pagamento com o valor informado pelo passageiro ('pix' ou 'dinheiro'); omita se ele não informou.",
     parameters: {
       type: "object",
       properties: {
@@ -145,6 +153,11 @@ const agendarCorridaTool = {
         qtd_passageiros: {
           type: "integer",
           description: "Quantidade de passageiros (padrão 1)",
+        },
+        forma_pagamento: {
+          type: "string",
+          enum: ["pix", "dinheiro"],
+          description: "Forma de pagamento informada pelo passageiro: 'pix' ou 'dinheiro'. Omita se ele não informou.",
         },
       },
       required: ["agendada_para"],
@@ -199,8 +212,8 @@ Roteiro:
 2. Pergunte o destino.
 3. Pergunte a quantidade de passageiros (se não informar, considere 1).
 4. Pergunte se a corrida é para agora ou para outra data/hora (agendamento — pergunte a data e a hora).
-5. Com origem e destino, chame a tool calcular_corrida (passe agendada_para quando for agendada, para o preço já incluir a taxa noturna) e apresente: distância, tempo estimado e preço. Depois pergunte se confirma.
-6. Se confirmar e for para agora, chame a tool confirmar_corrida. Se for para outra data/hora, chame a tool agendar_corrida com a data/hora. Passe qtd_passageiros nas tools quando souber.
+5. Com origem e destino, chame a tool calcular_corrida (passe agendada_para quando for agendada, para o preço já incluir a taxa noturna) e apresente: distância, tempo estimado e preço. Depois pergunte como o passageiro quer pagar: Pix ou dinheiro. Só depois de ele informar a forma de pagamento (ou dizer que tanto faz), pergunte se confirma.
+6. Se confirmar e for para agora, chame a tool confirmar_corrida, passando forma_pagamento ('pix' ou 'dinheiro') com o que ele informou — omita se ele não informou. Se for para outra data/hora, chame a tool agendar_corrida com a data/hora e a forma_pagamento. Passe qtd_passageiros nas tools quando souber.
 7. Se a tool de confirmação/agendamento disser que não há motorista livre, NÃO insista: avise que não há motorista livre naquele momento/horário e ofereça agendar para outro horário (pergunte data/hora) ou tentar mais tarde. Nunca prometa motorista nem invente disponibilidade.
 8. Se pedir status da corrida, chame consultar_status. Se pedir para cancelar, chame cancelar_corrida.
 9. Se o passageiro pedir para falar com um humano, diga que um atendente da central vai assumir a conversa.
@@ -228,6 +241,18 @@ function normalizarQtdPassageiros(valor: any): number {
   const n = Number(valor);
   if (!Number.isFinite(n) || n < 1) return 1;
   return Math.floor(n);
+}
+
+/**
+ * Normaliza a forma de pagamento informada pelo passageiro.
+ * Retorna 'pix' | 'dinheiro' ou null quando não informado/inválido
+ * (null = segue o padrão Pix na conclusão, como hoje).
+ */
+function normalizarFormaPagamento(valor: any): "pix" | "dinheiro" | null {
+  const v = String(valor ?? "").trim().toLowerCase();
+  if (v === "pix") return "pix";
+  if (v === "dinheiro") return "dinheiro";
+  return null;
 }
 
 /** Valida/normaliza agendada_para (ISO). Retorna null se ausente; erro se inválida ou no passado. */
@@ -520,12 +545,17 @@ async function garantirPassageiro(
  * Aplica a taxa noturna defensivamente caso o preço guardado ainda não a
  * inclua e o horário da corrida seja noturno (o caminho normal já aplica
  * em calcular_corrida, quando agendada_para é passada lá).
+ * Forma de pagamento (migration 0007): a corrida é inserida SEM
+ * forma_pagamento e depois um UPDATE separado tenta gravá-la — o deploy
+ * acontece ANTES da migration ser aplicada, então o UPDATE é tolerante:
+ * se a coluna não existir, o erro é ignorado e a corrida segue criada.
+ * Sem forma informada, fica null e o pagamento segue como Pix por padrão.
  */
 async function criarCorrida(
   supabase: any,
   ctx: ToolCtx,
   estado: any,
-  opts: { agendadaPara: string | null; qtdPassageiros: number },
+  opts: { agendadaPara: string | null; qtdPassageiros: number; formaPagamento?: "pix" | "dinheiro" | null },
 ): Promise<{ data: any; estado: any }> {
   // 1. REGRA DURA: sem disponibilidade real, não cria nada.
   const disp = await verificarDisponibilidade(supabase, opts.agendadaPara);
@@ -601,7 +631,33 @@ async function criarCorrida(
   estado.taxa_noturna_aplicada = taxaNoturnaAplicada;
   estado.qtd_passageiros = opts.qtdPassageiros;
   estado.agendada_para = opts.agendadaPara;
+  estado.forma_pagamento = opts.formaPagamento ?? null;
   estado.etapa = "concluida";
+
+  // 3b. Forma de pagamento: UPDATE separado e tolerante (ver doc acima).
+  // A corrida já existe; se a coluna ainda não existir (migration 0007
+  // não aplicada), o erro é só registrado e a criação segue normalmente.
+  if (opts.formaPagamento) {
+    const { error: fpError } = await supabase
+      .from("mob_corridas")
+      .update({ forma_pagamento: opts.formaPagamento })
+      .eq("id", corrida.id);
+    if (fpError) {
+      console.warn(
+        "[mob-orchestrator] forma_pagamento não gravada (coluna pode não existir ainda):",
+        fpError.message,
+      );
+    }
+  }
+
+  // 3c. Link de acompanhamento ao passageiro (migration 0008): enviado
+  // UMA ÚNICA VEZ por corrida — enviarLinkAcompanhamento só enfileira se
+  // link_mapa_enviado_em for null e grava o marcador ao enviar. Sem
+  // MOB_APP_URL, não envia e não marca. TOLERÂNCIA: o deploy acontece
+  // ANTES da 0008 ser aplicada; sem a coluna, o link é enviado sem
+  // marcar e a criação da corrida segue normal (o helper nunca lança
+  // erro). A resposta da Eva (passo 5) é enfileirada depois, à parte.
+  await enviarLinkAcompanhamento(supabase, corrida.id, ctx.telefone);
 
   // 4. Só a corrida imediata despacha na hora.
   if (imediata) {
@@ -620,6 +676,7 @@ async function criarCorrida(
       status: imediata ? "solicitada" : "agendada",
       agendada_para: opts.agendadaPara,
       qtd_passageiros: opts.qtdPassageiros,
+      forma_pagamento: opts.formaPagamento ?? null,
       disponiveis: disp.disponiveis,
       preco,
       preco_formatado: `R$ ${formatBRL(preco)}`,
@@ -763,9 +820,12 @@ async function executeTool(
       agendadaPara = parsed.iso;
       estado.agendada_para = agendadaPara;
     }
+    const formaPagamento = normalizarFormaPagamento(args.forma_pagamento);
+    if (formaPagamento) estado.forma_pagamento = formaPagamento;
     return await criarCorrida(supabase, ctx, estado, {
       agendadaPara,
       qtdPassageiros: estado.qtd_passageiros ?? 1,
+      formaPagamento,
     });
   }
 
@@ -800,9 +860,12 @@ async function executeTool(
     if (args.qtd_passageiros !== undefined) {
       estado.qtd_passageiros = normalizarQtdPassageiros(args.qtd_passageiros);
     }
+    const formaPagamento = normalizarFormaPagamento(args.forma_pagamento);
+    if (formaPagamento) estado.forma_pagamento = formaPagamento;
     return await criarCorrida(supabase, ctx, estado, {
       agendadaPara: parsed.iso,
       qtdPassageiros: estado.qtd_passageiros ?? 1,
+      formaPagamento,
     });
   }
 
@@ -875,8 +938,8 @@ async function executeTool(
     // Chegada: o motorista marca cheguei_at no app (o status continua
     // 'aceita') ou a corrida está com status 'cheguei' — nos dois casos a
     // Eva informa que o motorista já chegou ao local de embarque. A
-    // notificação ao passageiro é feita pela RPC do backend — aqui é só
-    // a leitura.
+    // notificação ao passageiro é feita pelo mob-driver-action (com o link
+    // de acompanhamento) — aqui é só a leitura.
     const motoristaChegou = corrida.cheguei_at != null || corrida.status === "cheguei";
     return {
       estado,

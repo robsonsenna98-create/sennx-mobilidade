@@ -34,17 +34,17 @@ export const STATUS_CORRIDA: Record<string, string> = {
 };
 
 export const STATUS_BADGE: Record<string, string> = {
-  solicitada: 'bg-amber-100 text-amber-800',
-  aguardando_confirmacao: 'bg-amber-100 text-amber-800',
-  despachada: 'bg-sky-100 text-sky-800',
-  aceita: 'bg-teal-100 text-teal-800',
-  a_caminho: 'bg-teal-100 text-teal-800',
-  cheguei: 'bg-teal-100 text-teal-800',
-  em_andamento: 'bg-teal-100 text-teal-800',
-  concluida: 'bg-emerald-100 text-emerald-800',
-  cancelada: 'bg-red-100 text-red-800',
-  sem_motorista: 'bg-red-100 text-red-800',
-  agendada: 'bg-violet-100 text-violet-800',
+  solicitada: 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200',
+  aguardando_confirmacao: 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200',
+  despachada: 'bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-200',
+  aceita: 'bg-teal-100 dark:bg-teal-900/50 text-teal-800 dark:text-teal-200',
+  a_caminho: 'bg-teal-100 dark:bg-teal-900/50 text-teal-800 dark:text-teal-200',
+  cheguei: 'bg-teal-100 dark:bg-teal-900/50 text-teal-800 dark:text-teal-200',
+  em_andamento: 'bg-teal-100 dark:bg-teal-900/50 text-teal-800 dark:text-teal-200',
+  concluida: 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200',
+  cancelada: 'bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200',
+  sem_motorista: 'bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200',
+  agendada: 'bg-violet-100 dark:bg-violet-900/50 text-violet-800 dark:text-violet-200',
 };
 
 export function statusLabel(status: string | null | undefined): string {
@@ -220,6 +220,12 @@ export interface WhatsappConfig {
   /** true quando a instância está com estado open na Evolution (atualizado por mob-whatsapp). */
   conectado?: boolean;
   observacao?: string;
+}
+
+/** Chave Pix da empresa para recebimento (mob_config 'pagamento'). */
+export interface PagamentoConfig {
+  pix_chave: string | null;
+  pix_recebedor: string | null;
 }
 
 /** Preço fixo por par de bairros (migration 0003, tabela mob_tarifas_bairro). */

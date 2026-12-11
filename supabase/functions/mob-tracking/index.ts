@@ -12,6 +12,44 @@ import { corsHeaders, getSupabaseClient, jsonResponse } from "../_shared/mob.ts"
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Velocidade média usada no tempo estimado (km/h). */
+const VELOCIDADE_MEDIA_KMH = 30;
+
+/** Distância em linha reta (haversine) entre dois pontos, em km. */
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371; // raio da Terra em km
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+/**
+ * Distância e tempo estimado do motorista até o alvo da corrida.
+ * Alvo: embarque (origem) — ou destino quando a corrida está
+ * 'em_andamento'. Sem GPS do motorista ou sem coordenadas do alvo,
+ * devolve null nos três campos (nunca quebra a resposta).
+ */
+function estimarChegada(
+  corrida: any,
+  motorista: any,
+): { distancia_km: number | null; tempo_estimado_min: number | null; alvo: "embarque" | "destino" | null } {
+  const nulo = { distancia_km: null, tempo_estimado_min: null, alvo: null as null };
+  const mLat = Number(motorista?.lat);
+  const mLng = Number(motorista?.lng);
+  if (!Number.isFinite(mLat) || !Number.isFinite(mLng)) return nulo;
+  const emAndamento = corrida.status === "em_andamento";
+  const alvo = emAndamento ? "destino" as const : "embarque" as const;
+  const tLat = Number(emAndamento ? corrida.destino_lat : corrida.origem_lat);
+  const tLng = Number(emAndamento ? corrida.destino_lng : corrida.origem_lng);
+  if (!Number.isFinite(tLat) || !Number.isFinite(tLng)) return nulo;
+  const distanciaKm = Math.round(haversineKm(mLat, mLng, tLat, tLng) * 100) / 100;
+  const tempoEstimadoMin = Math.round((distanciaKm / VELOCIDADE_MEDIA_KMH) * 60);
+  return { distancia_km: distanciaKm, tempo_estimado_min: tempoEstimadoMin, alvo };
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -73,6 +111,8 @@ serve(async (req) => {
       passageiro_nome = data?.nome ?? null;
     }
 
+    const estimativa = estimarChegada(corrida, motorista);
+
     return jsonResponse({
       ok: true,
       corrida: {
@@ -94,6 +134,9 @@ serve(async (req) => {
       },
       motorista,
       passageiro_nome,
+      distancia_km: estimativa.distancia_km,
+      tempo_estimado_min: estimativa.tempo_estimado_min,
+      alvo: estimativa.alvo,
     });
   } catch (error) {
     console.error("[mob-tracking] Error:", error);

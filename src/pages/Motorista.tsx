@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { cn, formatBRL, formatDateTime } from '../lib/utils';
 import { maskTelefone, statusBadge, statusLabel } from '../lib/mob';
+import ThemeToggle from '../components/ThemeToggle';
 
 const DRIVER_ACTION_URL =
   `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/mob-driver-action`;
@@ -59,7 +60,7 @@ function badgeStatusCorrida(status: string | null): string {
 function traduzErroOferta(erro: string | undefined, statusDespacho?: string | null): string {
   switch (erro) {
     case 'token_invalido':
-      return 'Link inválido ou expirado. Peça à central um novo link de oferta.';
+      return 'Link inválido ou expirado. Peça à central um novo link.';
     case 'despacho_ja_respondido':
       return 'Esta oferta já foi respondida.';
     case 'corrida_ja_atendida':
@@ -116,7 +117,13 @@ function normalizarOferta(data: Record<string, unknown>): Oferta {
   };
 }
 
-type Fase = 'carregando' | 'oferta' | 'aceita' | 'recusada' | 'concluida' | 'erro';
+type Fase =
+  | 'carregando'
+  | 'oferta'
+  | 'aceita'
+  | 'recusada'
+  | 'concluida'
+  | 'erro';
 
 export default function Motorista() {
   const [params] = useSearchParams();
@@ -127,7 +134,6 @@ export default function Motorista() {
   const [acaoEmAndamento, setAcaoEmAndamento] = useState<string | null>(null);
   const [mensagemAcao, setMensagemAcao] = useState<string | null>(null);
   const [erroAcao, setErroAcao] = useState<string | null>(null);
-  const [online, setOnline] = useState(true);
   const [gpsStatus, setGpsStatus] = useState<
     'inativo' | 'ativo' | 'sem-permissao' | 'indisponivel'
   >('inativo');
@@ -157,8 +163,8 @@ export default function Motorista() {
     [token],
   );
 
-  // GPS ao vivo: envia a posição enquanto online e a fase for oferta/aceita.
-  const rastrearGps = online && (fase === 'oferta' || fase === 'aceita');
+  // GPS ao vivo: envia a posição enquanto a fase for oferta/aceita.
+  const rastrearGps = fase === 'oferta' || fase === 'aceita';
   useEffect(() => {
     if (!rastrearGps) {
       setGpsStatus('inativo');
@@ -171,7 +177,7 @@ export default function Motorista() {
     const onErro = (err: GeolocationPositionError) => {
       if (err.code === err.PERMISSION_DENIED) setGpsStatus('sem-permissao');
     };
-    // Posição imediata ao ficar online / aceitar a corrida.
+    // Posição imediata ao aceitar a corrida.
     navigator.geolocation.getCurrentPosition(
       (pos) =>
         enviarLocalizacao(pos.coords.latitude, pos.coords.longitude, true),
@@ -321,19 +327,6 @@ export default function Motorista() {
     }
   }
 
-  async function alternarOnline() {
-    const novo = !online;
-    const r = await chamarAcao(novo ? 'online' : 'offline');
-    if (r.ok) {
-      setOnline(novo);
-      setMensagemAcao(novo ? 'Você está online e pode receber corridas.' : 'Você está offline.');
-    } else {
-      setMensagemAcao(
-        'Não foi possível mudar o status online/offline por aqui. Avise a central.',
-      );
-    }
-  }
-
   // Botões de andamento conforme o status atual da corrida. O servidor é a
   // autoridade da ordem: se recusar, a página mostra o erro e o botão
   // correto continua visível (o status não muda).
@@ -353,7 +346,10 @@ export default function Motorista() {
           : 'Corrida aceita — dirija-se ao embarque';
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
+    <div className="relative flex min-h-screen items-center justify-center bg-background p-4">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle />
+      </div>
       <div className="w-full max-w-lg">
         <div className="mb-6 text-center">
           <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
@@ -397,10 +393,10 @@ export default function Motorista() {
         )}
 
         {fase === 'concluida' && (
-          <div className="rounded-2xl border border-emerald-300 bg-emerald-50 p-6 text-center">
-            <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
-            <h2 className="mt-3 font-semibold text-emerald-900">Corrida concluída!</h2>
-            <p className="mt-1 text-sm text-emerald-800">
+          <div className="rounded-2xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/70 p-6 text-center">
+            <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600 dark:text-emerald-400" />
+            <h2 className="mt-3 font-semibold text-emerald-900 dark:text-emerald-100">Corrida concluída!</h2>
+            <p className="mt-1 text-sm text-emerald-800 dark:text-emerald-200">
               {oferta?.preco != null
                 ? `Valor de ${formatBRL(oferta.preco)} registrado para pagamento via Pix.`
                 : 'Pagamento via Pix registrado.'}{' '}
@@ -510,7 +506,7 @@ export default function Motorista() {
             </div>
 
             {mensagemAcao && (
-              <div className="mt-4 flex items-start gap-2 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+              <div className="mt-4 flex items-start gap-2 rounded-md border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/70 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-200">
                 <Check className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>{mensagemAcao}</span>
               </div>
@@ -527,9 +523,9 @@ export default function Motorista() {
               className={cn(
                 'mt-4 flex items-start gap-2 rounded-md px-3 py-2 text-sm',
                 gpsStatus === 'ativo' &&
-                  'border border-emerald-300 bg-emerald-50 text-emerald-800',
+                  'border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-200',
                 gpsStatus === 'sem-permissao' &&
-                  'border border-amber-300 bg-amber-50 text-amber-800',
+                  'border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-200',
                 gpsStatus === 'indisponivel' &&
                   'border border-border bg-muted/50 text-muted-foreground',
                 gpsStatus === 'inativo' &&
@@ -542,8 +538,7 @@ export default function Motorista() {
                 {gpsStatus === 'sem-permissao' &&
                   'GPS sem permissão — ative a localização do navegador para o despacho por distância'}
                 {gpsStatus === 'indisponivel' && 'GPS indisponível neste navegador'}
-                {gpsStatus === 'inativo' &&
-                  'GPS pausado — fique online para compartilhar sua localização.'}
+                {gpsStatus === 'inativo' && 'GPS pausado.'}
               </span>
             </div>
 
@@ -580,7 +575,7 @@ export default function Motorista() {
 
             {fase === 'aceita' && (
               <div className="mt-5 space-y-3">
-                <p className="rounded-md bg-teal-50 px-3 py-2 text-center text-sm font-medium text-teal-800">
+                <p className="rounded-md bg-teal-50 dark:bg-teal-950/70 px-3 py-2 text-center text-sm font-medium text-teal-800 dark:text-teal-200">
                   {bannerAndamento}
                 </p>
                 {mostrarACaminho && (
@@ -666,34 +661,6 @@ export default function Motorista() {
                     Viagem finalizada
                   </button>
                 )}
-
-                <div className="flex items-center justify-between rounded-md border border-input px-3 py-2">
-                  <span className="text-sm font-medium">
-                    Status: {online ? 'Online' : 'Offline'}
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={online}
-                    aria-label="Disponível para corridas"
-                    disabled={acaoEmAndamento !== null}
-                    onClick={alternarOnline}
-                    className={cn(
-                      'relative h-6 w-11 rounded-full transition-colors disabled:opacity-60',
-                      online ? 'bg-primary' : 'bg-muted',
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        'absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all',
-                        online ? 'left-[22px]' : 'left-0.5',
-                      )}
-                    />
-                  </button>
-                </div>
-                <p className="text-center text-xs text-muted-foreground">
-                  Desligar o online pausa o recebimento de novas ofertas.
-                </p>
               </div>
             )}
           </div>

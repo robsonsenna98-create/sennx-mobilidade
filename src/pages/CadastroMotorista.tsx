@@ -9,6 +9,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { supabase } from '../integrations/supabase/client';
+import ThemeToggle from '../components/ThemeToggle';
 
 interface FormMotorista {
   nome: string;
@@ -99,11 +100,14 @@ export default function CadastroMotorista() {
 
   if (enviado) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background p-4">
-        <div className="w-full max-w-md rounded-2xl border border-emerald-300 bg-emerald-50 p-8 text-center">
-          <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
-          <h1 className="mt-4 text-xl font-bold text-emerald-900">Cadastro enviado!</h1>
-          <p className="mt-2 text-sm text-emerald-800">
+      <div className="relative flex min-h-screen items-center justify-center bg-background p-4">
+        <div className="absolute right-4 top-4">
+          <ThemeToggle />
+        </div>
+        <div className="w-full max-w-md rounded-2xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/70 p-8 text-center">
+          <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600 dark:text-emerald-400" />
+          <h1 className="mt-4 text-xl font-bold text-emerald-900 dark:text-emerald-100">Cadastro enviado!</h1>
+          <p className="mt-2 text-sm text-emerald-800 dark:text-emerald-200">
             Cadastro enviado, aguardando aprovação da central. Assim que for aprovado, você
             começará a receber ofertas de corrida no WhatsApp.
           </p>
@@ -119,7 +123,10 @@ export default function CadastroMotorista() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
+    <div className="relative flex min-h-screen items-center justify-center bg-background p-4">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle />
+      </div>
       <div className="w-full max-w-lg">
         <div className="mb-6 text-center">
           <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground">

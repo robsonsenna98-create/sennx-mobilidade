@@ -5,6 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Sennx Mobilidade — Central de Corridas</title>
     <meta name="description" content="Sennx Mobilidade: peça sua corrida pelo WhatsApp e deixe a IA fazer o resto. Central de corridas de Marataízes/ES." />
+    <script>
+      // Aplica o tema (claro/escuro) antes da primeira renderização, para
+      // não piscar o tema errado: preferência salva em localStorage, ou o
+      // tema do sistema/aparelho na primeira visita.
+      try {
+        var temaSalvo = localStorage.getItem('sennx-mobilidade-tema');
+        var tema = temaSalvo === 'claro' || temaSalvo === 'escuro'
+          ? temaSalvo
+          : (window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'escuro'
+              : 'claro');
+        if (tema === 'escuro') document.documentElement.classList.add('dark');
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

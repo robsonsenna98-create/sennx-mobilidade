@@ -275,6 +275,80 @@ export async function enqueueMessage(
   return data?.id ?? null;
 }
 
+/** Monta o link de acompanhamento da corrida (${MOB_APP_URL}/acompanhar?id=<id>). Null sem MOB_APP_URL. */
+export function linkAcompanhamento(corridaId: string): string | null {
+  const appUrl = (Deno.env.get("MOB_APP_URL") ?? "").replace(/\/$/, "");
+  return appUrl ? `${appUrl}/acompanhar?id=${corridaId}` : null;
+}
+
+/**
+ * Envia ao passageiro o link de acompanhamento da corrida, UMA ÚNICA VEZ
+ * (migration 0008, coluna mob_corridas.link_mapa_enviado_em).
+ * - Sem telefone ou sem MOB_APP_URL: não envia e NÃO marca como enviado.
+ * - Com link_mapa_enviado_em já preenchido: não envia de novo.
+ * - Ao enfileirar, grava link_mapa_enviado_em = now() (só onde ainda é
+ *   null, para não remarcar um envio concorrente).
+ * TOLERÂNCIA À MIGRATION NÃO APLICADA: o deploy acontece ANTES da 0008
+ * ser aplicada. Se a coluna não existir, o select falha e o link é
+ * enviado SEM marcar (a deduplicação só passa a valer depois que a 0008
+ * for aplicada) — o resto do fluxo segue normal. Nunca lança erro: qualquer
+ * falha devolve {enviado:false} e só é registrada em log.
+ * Usado pelo mob-orchestrator (confirmação/agendamento) e pelo
+ * mob-driver-action (aceite do motorista).
+ */
+export async function enviarLinkAcompanhamento(
+  supabase: any,
+  corridaId: string,
+  telefone: string | null | undefined,
+): Promise<{ enviado: boolean; motivo?: string }> {
+  try {
+    if (!telefone) return { enviado: false, motivo: "sem_telefone" };
+    const link = linkAcompanhamento(corridaId);
+    if (!link) return { enviado: false, motivo: "sem_app_url" };
+
+    // Leitura tolerante do marcador: sem a coluna (0008 não aplicada) o
+    // select falha — nesse caso segue sem marcar (ver doc acima).
+    let colunaExiste = true;
+    const { data, error } = await supabase
+      .from("mob_corridas")
+      .select("link_mapa_enviado_em")
+      .eq("id", corridaId)
+      .maybeSingle();
+    if (error) {
+      colunaExiste = false;
+      console.warn(
+        "[mob] link_mapa_enviado_em não lido (coluna pode não existir ainda):",
+        error.message,
+      );
+    } else if (data?.link_mapa_enviado_em) {
+      return { enviado: false, motivo: "ja_enviado" };
+    }
+
+    const id = await enqueueMessage(
+      supabase,
+      telefone,
+      `🗺️ Acompanhe sua corrida em tempo real: ${link}`,
+      { tipo: "texto", corrida_id: corridaId },
+    );
+    if (!id) return { enviado: false, motivo: "falha_fila" };
+
+    if (colunaExiste) {
+      const { error: updError } = await supabase
+        .from("mob_corridas")
+        .update({ link_mapa_enviado_em: new Date().toISOString() })
+        .eq("id", corridaId)
+        .is("link_mapa_enviado_em", null);
+      if (updError) {
+        console.warn("[mob] link_mapa_enviado_em não gravado:", updError.message);
+      }
+    }
+    return { enviado: true };
+  } catch (err) {
+    console.error("[mob] Erro ao enviar link de acompanhamento:", err);
+    return { enviado: false, motivo: "erro" };
+  }
+}
+
 /**
  * Envia texto via Evolution API (POST {EVOLUTION_API_URL}/message/sendText/{instancia}).
  * Segredos lidos SOMENTE de Deno.env: EVOLUTION_API_URL e EVOLUTION_API_KEY.

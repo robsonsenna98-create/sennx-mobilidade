@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import QRCode from 'qrcode';
 import {
   AlertCircle,
   Car,
   CarTaxiFront,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Loader2,
   MapPin,
   Navigation,
+  QrCode,
   Route,
   XCircle,
 } from 'lucide-react';
@@ -16,6 +20,7 @@ import { cn, formatBRL, formatDateTime } from '../lib/utils';
 import { formatarDistanciaKm, haversineKm } from '../lib/gps';
 import { statusBadge, statusLabel } from '../lib/mob';
 import MapaCorrida from '../components/MapaCorrida';
+import ThemeToggle from '../components/ThemeToggle';
 
 const TRACKING_URL =
   `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/mob-tracking`;
@@ -50,10 +55,25 @@ interface MotoristaTracking {
   ultima_localizacao_at: string | null;
 }
 
+interface PagamentoTracking {
+  meio: string | null;
+  valor: number | null;
+  status: string | null;
+  copia_e_cola: string | null;
+  cobranca_obs: string | null;
+}
+
 interface TrackingData {
   corrida: CorridaTracking;
   motorista: MotoristaTracking | null;
   passageiro_nome: string | null;
+  pagamento: PagamentoTracking | null;
+  /** Distância do motorista até o embarque (ou até o destino, quando em andamento). Null sem GPS. */
+  distancia_km: number | null;
+  /** Tempo estimado de chegada ao alvo, em minutos. Null sem GPS. */
+  tempo_estimado_min: number | null;
+  /** Alvo da estimativa: 'embarque' ou 'destino' (corrida em andamento). Null sem GPS. */
+  alvo: 'embarque' | 'destino' | null;
 }
 
 type Estado = 'carregando' | 'ok' | 'nao-encontrada' | 'erro';
@@ -104,6 +124,10 @@ export default function Acompanhar() {
         corrida?: CorridaTracking;
         motorista?: MotoristaTracking | null;
         passageiro_nome?: string | null;
+        pagamento?: PagamentoTracking | null;
+        distancia_km?: number | null;
+        tempo_estimado_min?: number | null;
+        alvo?: string | null;
       };
       if (!resp.ok || data.ok === false || !data.corrida) {
         if (data.erro === 'corrida_nao_encontrada') {
@@ -118,6 +142,18 @@ export default function Acompanhar() {
         corrida: data.corrida,
         motorista: data.motorista ?? null,
         passageiro_nome: data.passageiro_nome ?? null,
+        pagamento: data.pagamento ?? null,
+        distancia_km:
+          typeof data.distancia_km === 'number' && Number.isFinite(data.distancia_km)
+            ? data.distancia_km
+            : null,
+        tempo_estimado_min:
+          typeof data.tempo_estimado_min === 'number' &&
+          Number.isFinite(data.tempo_estimado_min)
+            ? data.tempo_estimado_min
+            : null,
+        alvo:
+          data.alvo === 'embarque' || data.alvo === 'destino' ? data.alvo : null,
       });
       setEstado('ok');
     } catch {
@@ -126,11 +162,45 @@ export default function Acompanhar() {
     }
   }, [id]);
 
+  const [qrPix, setQrPix] = useState<string | null>(null);
+  const [copiado, setCopiado] = useState(false);
+
   useEffect(() => {
     buscar();
     const intervalo = window.setInterval(buscar, 10_000);
     return () => window.clearInterval(intervalo);
   }, [buscar]);
+
+  // Gera o QR Code do Pix a partir do copia e cola da corrida.
+  const copiaECola = dados?.pagamento?.copia_e_cola ?? null;
+  useEffect(() => {
+    if (!copiaECola) {
+      setQrPix(null);
+      return;
+    }
+    let ativo = true;
+    QRCode.toDataURL(copiaECola, { width: 256, margin: 1 })
+      .then((url) => {
+        if (ativo) setQrPix(url);
+      })
+      .catch(() => {
+        if (ativo) setQrPix(null);
+      });
+    return () => {
+      ativo = false;
+    };
+  }, [copiaECola]);
+
+  async function copiarCopiaECola() {
+    if (!copiaECola) return;
+    try {
+      await navigator.clipboard.writeText(copiaECola);
+      setCopiado(true);
+      window.setTimeout(() => setCopiado(false), 2000);
+    } catch {
+      // Sem acesso à área de transferência: o passageiro copia manualmente.
+    }
+  }
 
   const distanciaMotoristaOrigem = useMemo(() => {
     const c = dados?.corrida;
@@ -148,8 +218,23 @@ export default function Acompanhar() {
     return haversineKm(m.lat, m.lng, c.origem_lat, c.origem_lng);
   }, [dados]);
 
+  // Estimativa vinda do backend (mob-tracking); se o backend ainda não enviar
+  // os campos, usa a distância em linha reta calculada no cliente como fallback.
+  const distanciaEstimada = dados?.distancia_km ?? distanciaMotoristaOrigem;
+  const tempoEstimado = dados?.tempo_estimado_min ?? null;
+  const alvoEstimativa =
+    dados?.alvo ?? (distanciaMotoristaOrigem != null ? 'embarque' : null);
+  // A estimativa só faz sentido enquanto o motorista está a caminho ou a
+  // corrida está em andamento; depois de concluída/cancelada ela é ocultada.
+  const mostrarEstimativa =
+    dados?.motorista != null &&
+    ['aceita', 'a_caminho', 'em_andamento'].includes(dados.corrida.status);
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
+    <div className="relative flex min-h-screen items-center justify-center bg-background p-4">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle />
+      </div>
       <div className="w-full max-w-lg">
         <div className="mb-6 text-center">
           <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
@@ -210,7 +295,7 @@ export default function Acompanhar() {
 
               <h2 className="mt-3 flex items-center gap-2 text-lg font-semibold">
                 {dados.corrida.status === 'concluida' ? (
-                  <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                  <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
                 ) : dados.corrida.status === 'cancelada' ? (
                   <XCircle className="h-5 w-5 text-destructive" />
                 ) : (
@@ -238,15 +323,45 @@ export default function Acompanhar() {
                       ? ` · placa ${dados.motorista.carro_placa}`
                       : ''}
                   </p>
-                  {distanciaMotoristaOrigem != null && (
-                    <p className="mt-2 flex items-center gap-1.5 text-sm">
-                      <Navigation className="h-4 w-4 text-primary" />
-                      Motorista a {formatarDistanciaKm(distanciaMotoristaOrigem)} do embarque
-                    </p>
-                  )}
                   {dados.motorista.ultima_localizacao_at && (
                     <p className="mt-1 text-xs text-muted-foreground">
                       Última localização: {formatDateTime(dados.motorista.ultima_localizacao_at)}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {mostrarEstimativa && (
+                <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 p-4">
+                  {distanciaEstimada != null || tempoEstimado != null ? (
+                    <>
+                      <p className="flex items-center gap-2 text-sm font-medium">
+                        <Navigation className="h-4 w-4 text-primary" />
+                        {alvoEstimativa === 'destino'
+                          ? 'Distância até o destino'
+                          : 'Distância até o embarque'}
+                      </p>
+                      <p className="mt-1 text-2xl font-bold">
+                        {distanciaEstimada != null
+                          ? formatarDistanciaKm(distanciaEstimada)
+                          : '—'}
+                        {tempoEstimado != null && (
+                          <span className="ml-2 text-base font-medium text-muted-foreground">
+                            · ~{Math.round(tempoEstimado)} min
+                          </span>
+                        )}
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {alvoEstimativa === 'destino'
+                          ? 'Tempo estimado até o destino.'
+                          : 'Tempo estimado de chegada ao embarque.'}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="flex items-start gap-2 text-xs text-muted-foreground">
+                      <Navigation className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                      Distância e tempo estimado aparecem quando o motorista compartilhar a
+                      localização.
                     </p>
                   )}
                 </div>
@@ -294,6 +409,56 @@ export default function Acompanhar() {
                   Concluída em {formatDateTime(dados.corrida.concluida_at)}
                 </p>
               )}
+
+              {dados.corrida.status === 'concluida' &&
+                dados.pagamento?.meio === 'pix' && (
+                  <div className="mt-5 rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <h3 className="flex items-center gap-2 font-medium">
+                      <QrCode className="h-5 w-5 text-primary" />
+                      Pagamento via Pix
+                    </h3>
+                    {dados.pagamento.copia_e_cola ? (
+                      <>
+                        <p className="mt-3 text-center text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                          Valor a pagar
+                        </p>
+                        <p className="mt-1 text-center text-2xl font-bold">
+                          {formatBRL(dados.pagamento.valor ?? dados.corrida.preco)}
+                        </p>
+                        {qrPix && (
+                          <img
+                            src={qrPix}
+                            alt="QR Code Pix para pagamento da corrida"
+                            className="mx-auto mt-4 h-56 w-56 rounded-md border border-border bg-white"
+                          />
+                        )}
+                        <p className="mt-4 text-xs font-medium text-muted-foreground">
+                          Pix copia e cola
+                        </p>
+                        <p className="mt-1 break-all rounded-md bg-accent/60 p-3 text-xs">
+                          {dados.pagamento.copia_e_cola}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void copiarCopiaECola()}
+                          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                        >
+                          {copiado ? (
+                            <Check className="h-4 w-4" />
+                          ) : (
+                            <Copy className="h-4 w-4" />
+                          )}
+                          {copiado ? 'Copiado!' : 'Copiar'}
+                        </button>
+                      </>
+                    ) : (
+                      <p className="mt-3 text-sm text-muted-foreground">
+                        {dados.pagamento.cobranca_obs ??
+                          'Pagamento via Pix — a chave Pix ainda não foi cadastrada pela empresa.'}
+                      </p>
+                    )}
+                  </div>
+                )}
             </div>
 
             <MapaCorrida

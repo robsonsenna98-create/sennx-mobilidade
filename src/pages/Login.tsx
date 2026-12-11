@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle, CarTaxiFront, Loader2, Lock, LogIn, Mail } from 'lucide-react';
 import { supabase } from '../integrations/supabase/client';
+import ThemeToggle from '../components/ThemeToggle';
 
 function traduzErroLogin(mensagem: string): string {
   if (mensagem.includes('Invalid login credentials')) {
@@ -69,7 +70,10 @@ export default function Login() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
+    <div className="relative flex min-h-screen items-center justify-center bg-background p-4">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle />
+      </div>
       <div className="w-full max-w-md">
         <div className="mb-8 text-center">
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-primary text-primary-foreground">

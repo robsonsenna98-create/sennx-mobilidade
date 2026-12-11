@@ -1,7 +1,8 @@
 // mob-dispatch — chama a RPC mob_despachar_corrida, monta a mensagem de
-// oferta ao motorista (origem, destino, distância, tempo, valor) com o link
-// de aceite ${MOB_APP_URL}/motorista?token=<token> e enfileira em
-// mob_fila_envio. Se não houver motorista, enfileira aviso ao passageiro.
+// oferta ao motorista (passageiro, origem, destino, data/hora, distância,
+// tempo, valor) com o link de aceite ${MOB_APP_URL}/motorista?token=<token>
+// e enfileira em mob_fila_envio. Se não houver motorista, enfileira aviso
+// ao passageiro.
 // POST { corrida_id }
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
@@ -31,7 +32,7 @@ serve(async (req) => {
     const { data: corrida, error: corridaError } = await supabase
       .from("mob_corridas")
       .select(
-        "id, status, preco, distancia_km, tempo_min, origem_texto, destino_texto, passageiro_id",
+        "id, status, preco, distancia_km, tempo_min, origem_texto, destino_texto, agendada_para, passageiro_id",
       )
       .eq("id", corridaId)
       .single();
@@ -62,7 +63,7 @@ serve(async (req) => {
         await enqueueMessage(
           supabase,
           passageiro.telefone,
-          `No momento não há motoristas disponíveis 😔 Pode tentar novamente em alguns minutos? Assim que um motorista ficar online, avisamos você.`,
+          `No momento não há motoristas disponíveis 😔 Pode tentar novamente em alguns minutos?`,
           { corrida_id: corridaId },
         );
       }
@@ -76,10 +77,24 @@ serve(async (req) => {
       ? `${appUrl}/motorista?token=${resultado.token}`
       : `token=${resultado.token}`;
 
+    // Data/hora: agendada (formatada) ou imediata ("Agora").
+    const quando = corrida.agendada_para
+      ? new Intl.DateTimeFormat("pt-BR", {
+          timeZone: "America/Sao_Paulo",
+          day: "2-digit",
+          month: "2-digit",
+          year: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        }).format(new Date(corrida.agendada_para))
+      : "Agora";
+
     const corpo =
       `🚗 Nova corrida — Sennx Mobilidade\n\n` +
+      `👤 Passageiro: ${passageiro?.nome ?? "—"} • 📞 ${passageiro?.telefone ?? "—"}\n` +
       `📍 Origem: ${corrida.origem_texto}\n` +
       `🎯 Destino: ${corrida.destino_texto}\n` +
+      `🕐 Quando: ${quando}\n` +
       `🛣️ Distância: ${corrida.distancia_km ?? "—"} km • ⏱️ ~${corrida.tempo_min ?? "—"} min\n` +
       `💰 Valor: R$ ${formatBRL(corrida.preco)}\n\n` +
       `Para aceitar ou recusar, abra o link:\n${link}`;

@@ -15,10 +15,14 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import {
   corsHeaders,
+  enqueueMessage,
+  enviarLinkAcompanhamento,
   formatBRL,
   getSupabaseClient,
   jsonResponse,
+  linkAcompanhamento,
 } from "../_shared/mob.ts";
+import { montarPixCopiaECola } from "../_shared/pix.ts";
 
 async function buscarOferta(supabase: any, token: string) {
   const { data: despacho, error } = await supabase
@@ -69,6 +73,120 @@ async function buscarOferta(supabase: any, token: string) {
 }
 
 /**
+ * Geração da cobrança Pix na finalização (migration 0007).
+ * Chamado DEPOIS da finalização confirmada ("finalizada" via
+ * mob_atualizar_status_corrida e "concluir" via mob_concluir_corrida).
+ * Nunca quebra a resposta ao motorista: qualquer erro aqui é registrado
+ * e a cobrança é omitida (o motorista já recebeu o ok da finalização).
+ * Retorna 'gerada' | 'sem_chave' | 'nao_pix', ou null quando não há o que
+ * informar (sem pagamento registrado ainda, ou falha ao gravar — ex.:
+ * colunas da 0007 ainda não aplicadas).
+ */
+async function gerarCobrancaPix(
+  supabase: any,
+  corridaId: string,
+  telefonePassageiro: string | null | undefined,
+): Promise<"gerada" | "sem_chave" | "nao_pix" | null> {
+  try {
+    // Forma de pagamento: leitura tolerante — até a 0007 ser aplicada a
+    // coluna não existe e o select falha; nesse caso vale null (padrão Pix).
+    let formaPagamento: string | null = null;
+    let precoCorrida: number | null = null;
+    const { data: corridaPg, error: erroPg } = await supabase
+      .from("mob_corridas")
+      .select("forma_pagamento, preco")
+      .eq("id", corridaId)
+      .maybeSingle();
+    if (!erroPg && corridaPg) {
+      formaPagamento = corridaPg.forma_pagamento ?? null;
+      precoCorrida = Number(corridaPg.preco);
+    }
+
+    // Dinheiro: não gera cobrança.
+    if (formaPagamento === "dinheiro") return "nao_pix";
+
+    // Chave Pix e recebedor cadastrados pela central (mob_config.pagamento
+    // {pix_chave, pix_recebedor} — os campos são criados em Configurações
+    // pela frente de frontend; aqui só LEIA essa chave).
+    const { data: cfgPag } = await supabase
+      .from("mob_config")
+      .select("value")
+      .eq("key", "pagamento")
+      .maybeSingle();
+    const pixChave = String(cfgPag?.value?.pix_chave ?? "").trim() || null;
+    const pixRecebedor = String(cfgPag?.value?.pix_recebedor ?? "").trim() || null;
+
+    // Pagamento da corrida (criado pelo mob_concluir_corrida na finalização).
+    // Se a coluna copia_e_cola ainda não existir, o select falha e data
+    // vem null — nesse caso não há o que fazer ainda.
+    const { data: pagamento } = await supabase
+      .from("mob_pagamentos")
+      .select("id, valor, copia_e_cola")
+      .eq("corrida_id", corridaId)
+      .maybeSingle();
+    if (!pagamento) return null;
+
+    // Pix sem chave cadastrada: não gera; registra o motivo (tolerante —
+    // se a coluna cobranca_obs ainda não existir, só segue).
+    if (!pixChave) {
+      const { error } = await supabase
+        .from("mob_pagamentos")
+        .update({ cobranca_obs: "sem chave Pix cadastrada" })
+        .eq("id", pagamento.id);
+      if (error) {
+        console.warn(
+          "[mob-driver-action] cobranca_obs não gravada (coluna pode não existir ainda):",
+          error.message,
+        );
+      }
+      return "sem_chave";
+    }
+
+    // Idempotente: se já houver copia-e-cola, não gera de novo.
+    if (pagamento.copia_e_cola) return "gerada";
+
+    const valor = Number(pagamento.valor ?? precoCorrida);
+    if (!Number.isFinite(valor) || valor <= 0) return null;
+    const copiaECola = montarPixCopiaECola({
+      chave: pixChave,
+      recebedor: pixRecebedor ?? "SENNX MOBILIDADE",
+      valor,
+    });
+
+    const { error: erroSave } = await supabase
+      .from("mob_pagamentos")
+      .update({ copia_e_cola: copiaECola })
+      .eq("id", pagamento.id)
+      .is("copia_e_cola", null);
+    if (erroSave) {
+      console.warn(
+        "[mob-driver-action] copia_e_cola não gravado (coluna pode não existir ainda):",
+        erroSave.message,
+      );
+      return null;
+    }
+
+    // Avisa o passageiro no WhatsApp (fila; mob-sender envia).
+    if (telefonePassageiro) {
+      const appUrl = (Deno.env.get("MOB_APP_URL") ?? "").replace(/\/$/, "");
+      const link = appUrl ? `${appUrl}/acompanhar?id=${corridaId}` : null;
+      const texto =
+        `Corrida finalizada! Valor R$ ${formatBRL(valor)}. Pague com Pix copiando o código abaixo` +
+        (link ? ` ou pelo link com o QR: ${link}` : "") +
+        `\n\n${copiaECola}`;
+      await enqueueMessage(supabase, telefonePassageiro, texto, {
+        tipo: "texto",
+        corrida_id: corridaId,
+      });
+    }
+    return "gerada";
+  } catch (err) {
+    console.error("[mob-driver-action] Erro ao gerar cobrança Pix:", err);
+    return null;
+  }
+}
+
+/**
  * Ações de andamento da corrida (a_caminho, cheguei, iniciada, finalizada).
  * Mesmo padrão de validação das ações existentes: token válido, corrida e
  * motorista conferidos (o motorista da corrida tem que ser o do despacho).
@@ -97,7 +215,49 @@ async function atualizarStatusCorrida(supabase: any, token: string, acao: string
   if (!data?.ok) {
     return jsonResponse({ ok: false, erro: data?.erro ?? "acao_falhou", detalhe: data }, 400);
   }
-  return jsonResponse({ ok: true, ...data });
+  // Só a finalização gera cobrança Pix (o RPC já concluiu a corrida e
+  // criou o pagamento). As demais ações de andamento não geram nada.
+  let cobrancaPix: "gerada" | "sem_chave" | "nao_pix" | null = null;
+  if (acao === "finalizada") {
+    cobrancaPix = await gerarCobrancaPix(supabase, oferta.corrida.id, oferta.passageiro?.telefone);
+  }
+  // Alertas ao passageiro (só após o RPC confirmar a transição).
+  // 'a_caminho' não tinha alerta nenhum; 'cheguei' tinha o insert no RPC
+  // (removido na migration 0008) — este é o ÚNICO alerta de cheguei, agora
+  // COM o link de acompanhamento. Cada transição só acontece uma vez
+  // (o RPC valida a ordem), então o alerta não duplica. Erros de envio
+  // nunca quebram a resposta ao motorista.
+  if (acao === "a_caminho" || acao === "cheguei") {
+    try {
+      const telefone = oferta.passageiro?.telefone;
+      if (telefone) {
+        const link = linkAcompanhamento(oferta.corrida.id);
+        const sufixoLink = link ? `\nAcompanhe em tempo real: ${link}` : "";
+        const motorista = oferta.motorista;
+        const carro = [motorista.carro_modelo, motorista.carro_cor]
+          .filter(Boolean)
+          .join(" ");
+        const texto = acao === "a_caminho"
+          ? `🚗 Seu motorista está a caminho! ${motorista.nome}` +
+            (carro || motorista.carro_placa
+              ? ` — ${carro}${motorista.carro_placa ? `, placa ${motorista.carro_placa}` : ""}.`
+              : ".") +
+            sufixoLink
+          : `📍 Seu motorista chegou ao local de embarque.${sufixoLink}`;
+        await enqueueMessage(supabase, telefone, texto, {
+          tipo: "texto",
+          corrida_id: oferta.corrida.id,
+        });
+      }
+    } catch (err) {
+      console.error(`[mob-driver-action] Erro ao alertar passageiro (${acao}):`, err);
+    }
+  }
+  return jsonResponse({
+    ok: true,
+    ...data,
+    ...(cobrancaPix ? { cobranca_pix: cobrancaPix } : {}),
+  });
 }
 
 serve(async (req) => {
@@ -182,6 +342,24 @@ serve(async (req) => {
         if (!data?.ok) {
           return jsonResponse({ ok: false, erro: data?.erro ?? "acao_falhou", detalhe: data }, 400);
         }
+        // Aceite confirmado: envia ao passageiro o link de acompanhamento,
+        // SOMENTE se ainda não enviado (deduplicação por
+        // link_mapa_enviado_em, migration 0008 — ver enviarLinkAcompanhamento
+        // em _shared/mob.ts). Erros nunca quebram a resposta ao motorista.
+        if (acao === "aceitar") {
+          try {
+            const oferta = await buscarOferta(supabase, token);
+            if (oferta?.corrida?.id) {
+              await enviarLinkAcompanhamento(
+                supabase,
+                oferta.corrida.id,
+                oferta.passageiro?.telefone,
+              );
+            }
+          } catch (err) {
+            console.error("[mob-driver-action] Erro ao enviar link ao passageiro (aceitar):", err);
+          }
+        }
         return jsonResponse({ ok: true, ...data });
       }
 
@@ -208,7 +386,12 @@ serve(async (req) => {
         if (!data?.ok) {
           return jsonResponse({ ok: false, erro: data?.erro ?? "conclusao_falhou", detalhe: data }, 400);
         }
-        return jsonResponse({ ok: true, ...data });
+        const cobrancaPix = await gerarCobrancaPix(supabase, oferta.corrida.id, oferta.passageiro?.telefone);
+        return jsonResponse({
+          ok: true,
+          ...data,
+          ...(cobrancaPix ? { cobranca_pix: cobrancaPix } : {}),
+        });
       }
 
       if (

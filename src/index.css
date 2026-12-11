@@ -26,6 +26,29 @@
     --ring: 174 72% 32%;
     --radius: 0.5rem;
   }
+
+  /* Tema escuro — mesmos tokens, valores para fundo escuro (teal mantido). */
+  .dark {
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+    --card: 222.2 84% 6.5%;
+    --card-foreground: 210 40% 98%;
+    --popover: 222.2 84% 6.5%;
+    --popover-foreground: 210 40% 98%;
+    --primary: 174 72% 40%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+    --accent: 174 60% 15%;
+    --accent-foreground: 174 72% 78%;
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+    --ring: 174 72% 40%;
+  }
 }
 
 @layer base {
@@ -35,4 +58,34 @@
   body {
     @apply bg-background text-foreground;
   }
+}
+
+/* Controles nativos (inputs, barras de rolagem) seguem o tema ativo. */
+:root {
+  color-scheme: light;
+}
+.dark {
+  color-scheme: dark;
+}
+
+/* Mapa (Leaflet/OpenStreetMap): no escuro, escurece os tiles e os
+   controles para não ofuscar; os marcadores não são afetados porque
+   ficam em outra camada (não são tiles). */
+.dark .leaflet-container {
+  background: #0f172a;
+}
+.dark .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.9);
+}
+.dark .leaflet-bar a {
+  background: hsl(222.2 84% 8%);
+  color: hsl(210 40% 90%);
+  border-bottom-color: hsl(217.2 32.6% 17.5%);
+}
+.dark .leaflet-control-attribution {
+  background: rgba(15, 23, 42, 0.8);
+  color: #94a3b8;
+}
+.dark .leaflet-control-attribution a {
+  color: #7dd3c8;
 }
