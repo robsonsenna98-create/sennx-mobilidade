@@ -14,3 +14,8 @@ verify_jwt = false
 
 [functions.mob-whatsapp]
 verify_jwt = false
+
+# Sincronização de bloqueio pela Sennx Evolutia: autenticação HMAC-SHA256
+# com o segredo MOB_BILLING_SYNC_SECRET (não JWT de usuário).
+[functions.mob-billing-sync]
+verify_jwt = false

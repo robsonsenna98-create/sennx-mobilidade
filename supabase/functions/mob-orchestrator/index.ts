@@ -40,6 +40,7 @@ import {
   enqueueMessage,
   formatBRL,
   getMobConfig,
+  getOperacaoStatus,
   getSupabaseClient,
   invokeFunction,
   isHorarioNoturno,
@@ -283,16 +284,13 @@ serve(async (req) => {
     const config = await getMobConfig(supabase);
     const tarifa = config.tarifa;
 
-    // Bloqueio por inadimplência (mob_config 'operacao_status', migration
-    // 0004 — valor jsonb {"status":"ativa"} ou {"status":"bloqueada"}).
-    // Sem a chave no banco, considera a operação ativa. A defesa que recusa
-    // a criação de corrida fica em confirmar_corrida / agendar_corrida.
-    const { data: operacaoRow } = await supabase
-      .from("mob_config")
-      .select("value")
-      .eq("key", "operacao_status")
-      .maybeSingle();
-    const operacaoBloqueada = operacaoRow?.value?.status === "bloqueada";
+    // Bloqueio por inadimplência (mob_config 'operacao_status', helper
+    // getOperacaoStatus em _shared/mob.ts — valor jsonb {"status":"ativa"}
+    // ou {"status":"bloqueada"}). Sem a chave no banco, considera a
+    // operação ativa. A defesa que recusa a criação de corrida fica em
+    // confirmar_corrida / agendar_corrida.
+    const operacaoBloqueada =
+      (await getOperacaoStatus(supabase)).status === "bloqueada";
 
     // 2. Histórico recente (a mensagem atual já foi gravada pelo webhook).
     const { data: historico } = await supabase

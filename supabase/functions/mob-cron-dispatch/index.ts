@@ -19,6 +19,7 @@ import {
   corsHeaders,
   enqueueMessage,
   formatHoraLocal,
+  getOperacaoStatus,
   getSupabaseClient,
   invokeFunction,
   jsonResponse,
@@ -44,14 +45,25 @@ serve(async (req) => {
   const supabase = getSupabaseClient();
 
   try {
+    // Bloqueio por inadimplência: com a operação bloqueada, o despacho de
+    // agendadas é pulado — senão a corrida viraria 'agendada' -> 'solicitada'
+    // antes do dispatch e ficaria órfã em 'solicitada' (a RPC
+    // mob_despachar_corrida recusa com bloqueio). As outras tarefas do ciclo
+    // (expirar ofertas, lembretes, retentativas) seguem: a RPC já recusa
+    // o re-despacho com bloqueio e os lembretes não criam corrida nova.
+    const operacaoBloqueada =
+      (await getOperacaoStatus(supabase)).status === "bloqueada";
+
     const expirados = await expirarDespachos(supabase);
-    const agendadas = await despacharAgendadas(supabase);
+    const agendadas = await despacharAgendadas(supabase, operacaoBloqueada);
     const lembretes60 = await enviarLembretes(supabase, LEMBRETE_60_MIN, 60);
     const lembretes15 = await enviarLembretes(supabase, LEMBRETE_15_MIN, 15);
     const semMotorista = await retentarSemMotorista(supabase);
 
     return jsonResponse({
       ok: true,
+      operacao_bloqueada: operacaoBloqueada,
+      despacho_agendadas_pulado_bloqueio: operacaoBloqueada,
       expirados: expirados.length,
       agendadas_despachadas: agendadas.length,
       lembretes_60: lembretes60.length,
@@ -120,8 +132,20 @@ async function expirarDespachos(supabase: any): Promise<any[]> {
  * A RPC mob_despachar_corrida (via mob-dispatch) só aceita corridas
  * 'solicitada', então primeiro transiciona 'agendada' -> 'solicitada'
  * (update condicional — se outra execução já mudou o status, pula).
+ * Com a operação bloqueada (operacaoBloqueada), o ciclo é pulado: a
+ * transição para 'solicitada' antes do dispatch deixaria a corrida órfã
+ * nesse status, porque a RPC recusa o despacho com bloqueio.
  */
-async function despacharAgendadas(supabase: any): Promise<any[]> {
+async function despacharAgendadas(
+  supabase: any,
+  operacaoBloqueada: boolean,
+): Promise<any[]> {
+  if (operacaoBloqueada) {
+    console.log(
+      "[mob-cron-dispatch] Operação bloqueada: despacho de agendadas pulado neste ciclo.",
+    );
+    return [];
+  }
   const agora = Date.now();
   const inicio = new Date(agora - DESPACHO_GRACA_PASSADO_MINUTOS * 60 * 1000).toISOString();
   const fim = new Date(agora + DESPACHO_ANTECIPACAO_MINUTOS * 60 * 1000).toISOString();

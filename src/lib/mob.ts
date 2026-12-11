@@ -61,8 +61,18 @@ export function statusBadge(status: string | null | undefined): string {
  * Status da operação (mob_config 'operacao_status', valor jsonb
  * {"status":"ativa"} ou {"status":"bloqueada"}). A decisão de bloquear
  * vem da Sennx Evolutia (financeiro); a Central só reflete o valor.
+ * Desde a migration 0005 o valor traz origem/motivo/fatura_id/atualizado_em
+ * quando a mudança veio da sincronização automática (origem "sennx").
  */
 export type OperacaoStatus = 'ativa' | 'bloqueada';
+
+export interface OperacaoStatusInfo {
+  status: OperacaoStatus;
+  origem?: string;
+  motivo?: string;
+  fatura_id?: string | null;
+  atualizado_em?: string;
+}
 
 export const OPERACAO_STATUS_LABEL: Record<OperacaoStatus, string> = {
   ativa: 'Ativa',
@@ -75,6 +85,37 @@ export function lerStatusOperacao(value: unknown): OperacaoStatus {
     if ((value as { status?: unknown }).status === 'bloqueada') return 'bloqueada';
   }
   return 'ativa';
+}
+
+/** Lê o valor jsonb completo da chave 'operacao_status' (status + origem). */
+export function lerStatusOperacaoInfo(value: unknown): OperacaoStatusInfo {
+  const v =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  return {
+    status: v.status === 'bloqueada' ? 'bloqueada' : 'ativa',
+    origem: typeof v.origem === 'string' ? v.origem : undefined,
+    motivo: typeof v.motivo === 'string' ? v.motivo : undefined,
+    fatura_id: typeof v.fatura_id === 'string' ? v.fatura_id : null,
+    atualizado_em: typeof v.atualizado_em === 'string' ? v.atualizado_em : undefined,
+  };
+}
+
+/** Texto da última atualização do status ("Sennx (fatura X, dd/mm)" ou "manual"). */
+export function textoAtualizacaoOperacao(info: OperacaoStatusInfo): string {
+  if (info.origem === 'sennx') {
+    const data = info.atualizado_em
+      ? new Date(info.atualizado_em).toLocaleDateString('pt-BR', {
+          timeZone: 'America/Sao_Paulo',
+        })
+      : null;
+    const dentro = [info.fatura_id ? `fatura ${info.fatura_id}` : null, data]
+      .filter(Boolean)
+      .join(', ');
+    return dentro ? `Sennx (${dentro})` : 'Sennx';
+  }
+  return 'manual';
 }
 
 export interface PassageiroResumo {

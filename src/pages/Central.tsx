@@ -42,10 +42,11 @@ import {
   DESPESA_CATEGORIAS,
   OPERACAO_STATUS_LABEL,
   STATUS_CORRIDA_ATIVA,
-  lerStatusOperacao,
+  lerStatusOperacaoInfo,
   maskTelefone,
   statusBadge,
   statusLabel,
+  textoAtualizacaoOperacao,
   type Cobertura,
   type Conversa,
   type Corrida,
@@ -53,7 +54,7 @@ import {
   type DespesaVeiculo,
   type MensagemConversa,
   type Motorista,
-  type OperacaoStatus,
+  type OperacaoStatusInfo,
   type Tarifa,
   type TarifaBairro,
   type WhatsappConfig,
@@ -276,15 +277,15 @@ async function buscarEvaPausada(): Promise<boolean> {
   return data?.value === true;
 }
 
-/** Status da operação (mob_config 'operacao_status', {"status":"ativa"|"bloqueada"}). */
-async function buscarOperacaoStatus(): Promise<OperacaoStatus> {
+/** Status da operação (mob_config 'operacao_status', com origem/motivo/fatura). */
+async function buscarOperacaoStatus(): Promise<OperacaoStatusInfo> {
   const { data, error } = await supabase
     .from('mob_config')
     .select('value')
     .eq('key', 'operacao_status')
     .maybeSingle();
   if (error) throw error;
-  return lerStatusOperacao(data?.value);
+  return lerStatusOperacaoInfo(data?.value);
 }
 
 async function buscarCorridasMotorista(motoristaId: string): Promise<Corrida[]> {
@@ -738,7 +739,7 @@ export default function Central() {
     refetchInterval: 30_000,
     enabled: autenticado === true,
   });
-  const operacaoBloqueada = operacaoStatus.data === 'bloqueada';
+  const operacaoBloqueada = operacaoStatus.data?.status === 'bloqueada';
   const corridasMotorista = useQuery({
     queryKey: ['mob-corridas-motorista', motoristaDetalheId],
     queryFn: () => buscarCorridasMotorista(motoristaDetalheId as string),
@@ -846,25 +847,6 @@ export default function Central() {
     onSuccess: (_d, pausada) => {
       setAviso(pausada ? 'Eva pausada. As conversas aguardam o operador.' : 'Eva retomada.');
       queryClient.invalidateQueries({ queryKey: ['mob-eva-pausada'] });
-    },
-    onError: (e: Error) => setErroGeral(e.message),
-  });
-
-  // Status da operação: só reflete a decisão da Sennx Evolutia (financeiro).
-  const alterarOperacao = useMutation({
-    mutationFn: async (status: OperacaoStatus) => {
-      const { error } = await supabase
-        .from('mob_config')
-        .upsert({ key: 'operacao_status', value: { status } });
-      if (error) throw error;
-    },
-    onSuccess: (_d, status) => {
-      setAviso(
-        status === 'bloqueada'
-          ? 'Operação bloqueada por inadimplência. Novas corridas e o despacho estão suspensos.'
-          : 'Operação ativa novamente.',
-      );
-      queryClient.invalidateQueries({ queryKey: ['mob-operacao-status'] });
     },
     onError: (e: Error) => setErroGeral(e.message),
   });
@@ -1316,14 +1298,6 @@ export default function Central() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aba, config.data]);
-
-  // --- Status da operação (Configurações) ---
-  const [operacaoForm, setOperacaoForm] = useState<OperacaoStatus | null>(null);
-  useEffect(() => {
-    if (operacaoStatus.data !== undefined && operacaoForm === null) {
-      setOperacaoForm(operacaoStatus.data);
-    }
-  }, [operacaoStatus.data, operacaoForm]);
 
   async function salvarConfig(e: React.FormEvent) {
     e.preventDefault();
@@ -3456,8 +3430,10 @@ export default function Central() {
               <h3 className="font-medium">Status da operação</h3>
               <p className="mt-1 text-xs text-muted-foreground">
                 A decisão de bloquear vem da Sennx Evolutia (financeiro, 7 dias de
-                carência após o vencimento). Este campo apenas reflete essa decisão
-                até existir sincronização automática.
+                carência após o vencimento) e é aplicada automaticamente. Este
+                campo apenas reflete essa decisão — a empresa não pode mudar o
+                próprio status; o desbloqueio acontece quando o pagamento é
+                confirmado na Sennx.
               </p>
               {operacaoStatus.isLoading && (
                 <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
@@ -3469,59 +3445,32 @@ export default function Central() {
                   Erro ao carregar status: {(operacaoStatus.error as Error).message}
                 </p>
               )}
-              {operacaoStatus.data !== undefined && operacaoForm !== null && (
+              {operacaoStatus.data !== undefined && (
                 <>
                   <div className="mt-3 flex flex-wrap items-center gap-3">
                     <span
                       className={cn(
                         'rounded-full px-2 py-0.5 text-xs font-medium',
-                        operacaoStatus.data === 'bloqueada'
+                        operacaoStatus.data.status === 'bloqueada'
                           ? 'bg-red-100 text-red-800'
                           : 'bg-emerald-100 text-emerald-800',
                       )}
                     >
-                      {OPERACAO_STATUS_LABEL[operacaoStatus.data]}
+                      {OPERACAO_STATUS_LABEL[operacaoStatus.data.status]}
                     </span>
                     <p className="text-sm text-muted-foreground">
-                      {operacaoStatus.data === 'bloqueada'
+                      {operacaoStatus.data.status === 'bloqueada'
                         ? 'Novas corridas e o despacho estão suspensos. O painel continua disponível para consulta.'
                         : 'A operação está ativa e recebendo corridas normalmente.'}
                     </p>
                   </div>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {(['ativa', 'bloqueada'] as OperacaoStatus[]).map((status) => (
-                      <button
-                        key={status}
-                        type="button"
-                        onClick={() => setOperacaoForm(status)}
-                        className={cn(
-                          'rounded-md border px-3 py-1.5 text-sm font-medium',
-                          operacaoForm === status
-                            ? status === 'bloqueada'
-                              ? 'border-red-400 bg-red-50 text-red-800'
-                              : 'border-emerald-400 bg-emerald-50 text-emerald-800'
-                            : 'border-input hover:bg-accent',
-                        )}
-                      >
-                        {OPERACAO_STATUS_LABEL[status]}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      disabled={
-                        alterarOperacao.isPending || operacaoForm === operacaoStatus.data
-                      }
-                      onClick={() => alterarOperacao.mutate(operacaoForm)}
-                      className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
-                    >
-                      {alterarOperacao.isPending ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Check className="h-4 w-4" />
-                      )}
-                      Salvar status da operação
-                    </button>
-                  </div>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Última atualização:{' '}
+                    {textoAtualizacaoOperacao(operacaoStatus.data)}
+                    {operacaoStatus.data.motivo
+                      ? ` — ${operacaoStatus.data.motivo}`
+                      : ''}
+                  </p>
                 </>
               )}
             </div>

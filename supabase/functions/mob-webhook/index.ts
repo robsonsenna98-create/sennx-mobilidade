@@ -9,6 +9,7 @@ import {
   corsHeaders,
   enqueueMessage,
   getMobConfig,
+  getOperacaoStatus,
   getSupabaseClient,
   invokeFunction,
   jsonResponse,
@@ -202,18 +203,15 @@ serve(async (req) => {
     }
 
     // 4b. Bloqueio por inadimplência (mob_config 'operacao_status',
-    // migration 0004 — valor jsonb {"status":"ativa"} ou {"status":"bloqueada"}):
+    // helper getOperacaoStatus em _shared/mob.ts — valor jsonb
+    // {"status":"ativa"} ou {"status":"bloqueada"}):
     // com a operação bloqueada, a Eva não atende novas corridas — enfileira
     // só a resposta curta e NÃO invoca o orchestrator. Exceção: passageiro
     // com corrida em andamento (aceita, a_caminho, cheguei ou em_andamento)
     // continua sendo atendido normalmente (consulta de status da corrida em
     // andamento). Sem a chave no banco, considera a operação ativa.
-    const { data: operacaoRow } = await supabase
-      .from("mob_config")
-      .select("value")
-      .eq("key", "operacao_status")
-      .maybeSingle();
-    const operacaoBloqueada = operacaoRow?.value?.status === "bloqueada";
+    const operacaoBloqueada =
+      (await getOperacaoStatus(supabase)).status === "bloqueada";
     if (operacaoBloqueada) {
       const { data: corridaAtiva } = await supabase
         .from("mob_corridas")

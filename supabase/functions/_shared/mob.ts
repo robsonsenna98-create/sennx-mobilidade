@@ -104,6 +104,44 @@ export async function getMobConfig(supabase: any): Promise<MobConfig> {
   };
 }
 
+/**
+ * Status da operação (mob_config 'operacao_status', migration 0004).
+ * Valor jsonb {"status":"ativa"} ou {"status":"bloqueada"}, com campos
+ * opcionais origem/motivo/fatura_id/atualizado_em desde a migration 0005
+ * (sincronização automática pela Sennx Evolutia). Sem a chave no banco, a
+ * operação é ativa. Leitura centralizada: mob-webhook, mob-orchestrator e
+ * mob-cron-dispatch usam este helper em vez de ler a chave diretamente.
+ */
+export interface OperacaoStatusInfo {
+  status: "ativa" | "bloqueada";
+  origem?: string;
+  motivo?: string;
+  fatura_id?: string | null;
+  atualizado_em?: string;
+}
+
+export async function getOperacaoStatus(
+  supabase: any,
+): Promise<OperacaoStatusInfo> {
+  const { data, error } = await supabase
+    .from("mob_config")
+    .select("value")
+    .eq("key", "operacao_status")
+    .maybeSingle();
+  if (error) {
+    console.error("[mob] Erro ao ler operacao_status:", error);
+  }
+  const v = (data?.value ?? {}) as Record<string, unknown>;
+  return {
+    status: v.status === "bloqueada" ? "bloqueada" : "ativa",
+    origem: typeof v.origem === "string" ? v.origem : undefined,
+    motivo: typeof v.motivo === "string" ? v.motivo : undefined,
+    fatura_id: typeof v.fatura_id === "string" ? v.fatura_id : null,
+    atualizado_em:
+      typeof v.atualizado_em === "string" ? v.atualizado_em : undefined,
+  };
+}
+
 /** Fuso horário da central (Marataízes/ES) para taxa noturna e lembretes. */
 export const FUSO_CENTRAL = "America/Sao_Paulo";
 
