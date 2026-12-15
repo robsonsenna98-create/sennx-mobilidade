@@ -19,6 +19,7 @@ import {
   functionsBaseUrl,
   getSupabaseClient,
   jsonResponse,
+  exigirAutenticado,
 } from "../_shared/mob.ts";
 
 const INSTANCE_NAME = "sennx-mobilidade";
@@ -217,16 +218,19 @@ serve(async (req) => {
     return jsonResponse({ success: false, error: "Use POST com {action}." }, 405);
   }
 
-  let body: { action?: string };
+  let body: { action?: string; numero?: string };
   try {
     body = await req.json();
   } catch {
     return jsonResponse({ success: false, error: "Corpo JSON inválido." }, 400);
   }
   const action = body.action;
-  if (action !== "status" && action !== "connect" && action !== "disconnect") {
+  if (
+    action !== "status" && action !== "connect" && action !== "disconnect" &&
+    action !== "recreate" && action !== "pairing" && action !== "diagnose" && action !== "restart"
+  ) {
     return jsonResponse(
-      { success: false, error: "Ação inválida. Use status, connect ou disconnect." },
+      { success: false, error: "Ação inválida. Use status, connect, disconnect, recreate, pairing, diagnose ou restart." },
       400,
     );
   }
@@ -253,9 +257,145 @@ serve(async (req) => {
   }
 
   const whatsapp = await lerWhatsapp(supabase);
+  const naoAutenticado = await exigirAutenticado(req, supabase);
+  if (naoAutenticado) return naoAutenticado;
   const webhookUrl = `${functionsBaseUrl()}/mob-webhook`;
 
   try {
+    // ---------- DIAGNOSE ----------
+    // Estado bruto (sanitizado) da instância + versão do servidor Evolution.
+    if (action === "diagnose") {
+      const root = await evo(baseUrl, apiKey, "/").catch(() => null);
+      const info = await instanciaInfo(baseUrl, apiKey);
+      const stateCall = await evo(baseUrl, apiKey, `/instance/connectionState/${INSTANCE_NAME}`);
+      const listCall = await evo(baseUrl, apiKey, "/instance/fetchInstances");
+      const lista = Array.isArray(listCall.data) ? listCall.data : [];
+      const nossa = lista.find((i: any) => i?.instanceName === INSTANCE_NAME || i?.name === INSTANCE_NAME) ?? {};
+      const { token: _t, apikey: _a, ...seguro } = nossa;
+      // Evidência de chegada/resposta: últimas mensagens, conversas e fila.
+      const [{ data: msgs }, { data: convs }, { data: fila }, { data: cfgs }] =
+        await Promise.all([
+          supabase.from("mob_mensagens")
+            .select("created_at,direcao,corpo,conversa_id")
+            .order("created_at", { ascending: false }).limit(10),
+          supabase.from("mob_conversas")
+            .select("id,telefone,status,atendimento_humano,updated_at")
+            .order("updated_at", { ascending: false }).limit(5),
+          supabase.from("mob_fila_envio")
+            .select("created_at,telefone_destino,status,corpo,tentativas,erro,enviado_at")
+            .order("created_at", { ascending: false }).limit(10),
+          supabase.from("mob_config").select("key,value")
+            .in("key", ["whatsapp", "eva", "operacao_status"]),
+        ]);
+      // Mensagens recentes na própria Evolution (chegou à instância?).
+      let evoMsgs: unknown = null;
+      try {
+        const fm = await evo(baseUrl, apiKey, `/chat/findMessages/${INSTANCE_NAME}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ where: {}, limit: 10 }),
+        });
+        const recs = fm.data?.messages?.records ?? fm.data?.records ??
+          (Array.isArray(fm.data) ? fm.data : []);
+        evoMsgs = {
+          status: fm.status,
+          total: fm.data?.messages?.total ?? recs.length,
+          recentes: recs.slice(0, 10).map((r: any) => ({
+            ts: r.messageTimestamp ?? r.message?.messageTimestamp ?? null,
+            fromMe: r.key?.fromMe ?? null,
+            remote: String(r.key?.remoteJid ?? "").replace(/\d(?=\d{4})/g, "*"),
+            texto: String(
+              r.message?.conversation ?? r.message?.extendedTextMessage?.text ?? "",
+            ).slice(0, 120),
+          })),
+        };
+      } catch (err) {
+        evoMsgs = { erro: String(err) };
+      }
+      const whFind = await evo(baseUrl, apiKey, `/webhook/find/${INSTANCE_NAME}`).catch(() => null);
+      const webhookDetalhe = whFind?.data?.webhook ?? whFind?.data ?? null;
+      const mascarar = (t: unknown) => {
+        const d = String(t ?? "").replace(/\D/g, "");
+        return d.length > 4 ? `***${d.slice(-4)}` : d;
+      };
+      return jsonResponse({
+        success: true,
+        servidor: root?.data ?? null,
+        existe: info?.existe ?? false,
+        estado: extrairEstado(stateCall),
+        connection_status: info?.connectionStatus ?? "",
+        instancia_detalhe: seguro,
+        total_instancias: lista.length,
+        agora: new Date().toISOString(),
+        ultimas_mensagens: (msgs ?? []).map((m: any) => ({
+          created_at: m.created_at, direcao: m.direcao,
+          corpo: String(m.corpo ?? "").slice(0, 200),
+        })),
+        ultimas_conversas: (convs ?? []).map((c: any) => ({
+          telefone: mascarar(c.telefone), status: c.status,
+          atendimento_humano: c.atendimento_humano, updated_at: c.updated_at,
+        })),
+        fila_envio: (fila ?? []).map((f: any) => ({
+          created_at: f.created_at, telefone: mascarar(f.telefone_destino),
+          status: f.status, texto: String(f.corpo ?? "").slice(0, 200), enviado_at: f.enviado_at,
+          tentativas: f.tentativas, erro: f.erro,
+        })),
+        config: cfgs ?? [],
+        evolution_mensagens: evoMsgs,
+        webhook: webhookDetalhe,
+      });
+    }
+
+    // ---------- PAIRING ----------
+    // Código de pareamento (alternativa ao QR): Evolution v2 aceita
+    // GET /instance/connect/{instancia}?number=55... e devolve pairingCode.
+    if (action === "pairing") {
+      const numero = String(body.numero ?? whatsapp.numero_central ?? "").replace(/\D/g, "");
+      if (!numero) {
+        return jsonResponse({ success: false, error: "Número não informado." }, 400);
+      }
+      const call = await evo(
+        baseUrl,
+        apiKey,
+        `/instance/connect/${INSTANCE_NAME}?number=${numero}`,
+      );
+      if (!call.ok) {
+        return jsonResponse({
+          success: false,
+          error: friendlyEvolutionError(call.status, call.text),
+          status_evolution: call.status,
+        });
+      }
+      const pairingCode =
+        call.data?.pairingCode ?? call.data?.code ?? call.data?.qrcode?.pairingCode ?? null;
+      return jsonResponse({
+        success: true,
+        conectado: extrairEstado(call) === "open",
+        estado: extrairEstado(call) || "pairing",
+        instancia: INSTANCE_NAME,
+        numero,
+        pairing_code: pairingCode,
+        tem_qr: Boolean(extrairQr(call)),
+        gerado_em: new Date().toISOString(),
+      });
+    }
+
+    // ---------- RESTART ----------
+    // Reinicia o socket sem logout/QR novo: destrava sincronização parada
+    // (instância "open" mas mensagens novas não chegam ao webhook).
+    if (action === "restart") {
+      const r = await evo(baseUrl, apiKey, `/instance/restart/${INSTANCE_NAME}`, { method: "POST" });
+      await new Promise((res) => setTimeout(res, 5000));
+      const stateCall = await evo(baseUrl, apiKey, `/instance/connectionState/${INSTANCE_NAME}`);
+      const estado = extrairEstado(stateCall);
+      const webhook = await garantirWebhook(baseUrl, apiKey, webhookUrl);
+      await salvarWhatsapp(supabase, whatsapp, { conectado: estado === "open" });
+      return jsonResponse({
+        success: r.ok, restart_status: r.status, estado,
+        conectado: estado === "open", instancia: INSTANCE_NAME, ...webhook,
+      });
+    }
+
     // ---------- STATUS ----------
     if (action === "status") {
       const info = await instanciaInfo(baseUrl, apiKey);
@@ -316,8 +456,28 @@ serve(async (req) => {
       });
     }
 
+    // ---------- RECREATE ----------
+    // Instância corrompida (QR recusado pelo WhatsApp após sessão zumbi):
+    // apaga SÓ a sennx-mobilidade e cai no fluxo de criação abaixo.
+    if (action === "recreate") {
+      const del = await evo(
+        baseUrl,
+        apiKey,
+        `/instance/delete/${INSTANCE_NAME}`,
+        { method: "DELETE" },
+      );
+      if (!del.ok && del.status !== 404) {
+        return jsonResponse({
+          success: false,
+          error: friendlyEvolutionError(del.status, del.text),
+        });
+      }
+      await salvarWhatsapp(supabase, whatsapp, { conectado: false });
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+
     // ---------- CONNECT ----------
-    if (action === "connect") {
+    if (action === "connect" || action === "recreate") {
       // A instância já existe? Reaproveita e gera um QR novo.
       const info = await instanciaInfo(baseUrl, apiKey);
       const existe = info?.existe ?? null;

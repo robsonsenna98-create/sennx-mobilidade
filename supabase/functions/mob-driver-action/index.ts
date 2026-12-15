@@ -193,6 +193,7 @@ async function gerarCobrancaPix(
         tipo: "texto",
         corrida_id: corridaId,
       });
+      await invokeFunction("mob-sender", {}).catch(() => null);
     }
     return "gerada";
   } catch (err) {
@@ -297,6 +298,7 @@ serve(async (req) => {
       const { despacho, corrida, motorista, passageiro, camposNovos } = oferta;
       return jsonResponse({
         ok: true,
+        status_despacho: despacho.status,
         despacho: {
           id: despacho.id,
           status: despacho.status,

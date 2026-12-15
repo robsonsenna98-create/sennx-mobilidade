@@ -8,7 +8,7 @@
 // -> {ok:false, erro}
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { corsHeaders, jsonResponse } from "../_shared/mob.ts";
+import { corsHeaders, exigirAutenticado, getSupabaseClient, jsonResponse } from "../_shared/mob.ts";
 
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 const OSRM_URL = "https://router.project-osrm.org/route/v1/driving";
@@ -69,6 +69,8 @@ serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
+  const naoAutenticado = await exigirAutenticado(req, getSupabaseClient());
+  if (naoAutenticado) return naoAutenticado;
   try {
     const body = await req.json();
     const origem = await geocode(body?.origem);

@@ -37,13 +37,17 @@ function estimarChegada(
   motorista: any,
 ): { distancia_km: number | null; tempo_estimado_min: number | null; alvo: "embarque" | "destino" | null } {
   const nulo = { distancia_km: null, tempo_estimado_min: null, alvo: null as null };
-  const mLat = Number(motorista?.lat);
-  const mLng = Number(motorista?.lng);
+  if (motorista?.lat == null || motorista?.lng == null) return nulo;
+  const mLat = Number(motorista.lat);
+  const mLng = Number(motorista.lng);
   if (!Number.isFinite(mLat) || !Number.isFinite(mLng)) return nulo;
   const emAndamento = corrida.status === "em_andamento";
   const alvo = emAndamento ? "destino" as const : "embarque" as const;
-  const tLat = Number(emAndamento ? corrida.destino_lat : corrida.origem_lat);
-  const tLng = Number(emAndamento ? corrida.destino_lng : corrida.origem_lng);
+  const alvoLat = emAndamento ? corrida.destino_lat : corrida.origem_lat;
+  const alvoLng = emAndamento ? corrida.destino_lng : corrida.origem_lng;
+  if (alvoLat == null || alvoLng == null) return nulo;
+  const tLat = Number(alvoLat);
+  const tLng = Number(alvoLng);
   if (!Number.isFinite(tLat) || !Number.isFinite(tLng)) return nulo;
   const distanciaKm = Math.round(haversineKm(mLat, mLng, tLat, tLng) * 100) / 100;
   const tempoEstimadoMin = Math.round((distanciaKm / VELOCIDADE_MEDIA_KMH) * 60);
@@ -113,6 +117,34 @@ serve(async (req) => {
 
     const estimativa = estimarChegada(corrida, motorista);
 
+    // Pagamento (Pix copia e cola/QR na tela de acompanhamento). Leitura
+    // tolerante: sem as colunas da migration 0007, pagamento vem null.
+    // A forma escolhida pelo passageiro manda no meio (dinheiro não mostra Pix).
+    let pagamento: any = null;
+    if (corrida.status === "concluida") {
+      const { data: pg, error: erroPg } = await supabase
+        .from("mob_pagamentos")
+        .select("meio, valor, status, copia_e_cola, cobranca_obs")
+        .eq("corrida_id", id)
+        .maybeSingle();
+      if (!erroPg && pg) {
+        let formaPagamento: string | null = null;
+        const { data: corridaPg, error: erroForma } = await supabase
+          .from("mob_corridas")
+          .select("forma_pagamento")
+          .eq("id", id)
+          .maybeSingle();
+        if (!erroForma && corridaPg) formaPagamento = corridaPg.forma_pagamento ?? null;
+        pagamento = {
+          meio: formaPagamento ?? pg.meio ?? "pix",
+          valor: pg.valor,
+          status: pg.status,
+          copia_e_cola: formaPagamento === "dinheiro" ? null : pg.copia_e_cola ?? null,
+          cobranca_obs: pg.cobranca_obs ?? null,
+        };
+      }
+    }
+
     return jsonResponse({
       ok: true,
       corrida: {
@@ -134,6 +166,7 @@ serve(async (req) => {
       },
       motorista,
       passageiro_nome,
+      pagamento,
       distancia_km: estimativa.distancia_km,
       tempo_estimado_min: estimativa.tempo_estimado_min,
       alvo: estimativa.alvo,

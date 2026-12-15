@@ -86,6 +86,7 @@ function normalizarOferta(data: Record<string, unknown>): Oferta {
   const corrida = (data.corrida ?? data.oferta ?? data) as Record<string, unknown>;
   const motorista = (data.motorista ?? {}) as Record<string, unknown>;
   const passageiro = (data.passageiro ?? corrida.passageiro ?? {}) as Record<string, unknown>;
+  const despacho = (data.despacho ?? {}) as Record<string, unknown>;
   const nome = (v: unknown) => (typeof v === 'string' ? v : null);
   const num = (v: unknown) => (typeof v === 'number' ? v : v != null ? Number(v) : null);
   return {
@@ -108,7 +109,8 @@ function normalizarOferta(data: Record<string, unknown>): Oferta {
     qtdPassageiros: num(corrida.qtd_passageiros),
     agendadaPara: nome(corrida.agendada_para) ?? null,
     statusCorrida: nome(corrida.status ?? data.status_corrida) ?? null,
-    statusDespacho: nome(data.status ?? corrida.status_despacho) ?? null,
+    statusDespacho:
+      nome(despacho.status ?? data.status_despacho ?? data.status ?? corrida.status_despacho) ?? null,
     motoristaNome: nome(motorista.nome) ?? null,
     carro: [nome(motorista.carro_modelo), nome(motorista.carro_cor), nome(motorista.carro_placa)]
       .filter(Boolean)
@@ -216,23 +218,17 @@ export default function Motorista() {
       }
       const ofertaNormalizada = normalizarOferta(data);
       setOferta(ofertaNormalizada);
-      if (ofertaNormalizada.statusDespacho === 'aceito') {
+      if (ofertaNormalizada.statusCorrida === 'concluida') {
+        setFase('concluida');
+      } else if (ofertaNormalizada.statusCorrida === 'cancelada') {
+        setErro('Esta corrida foi cancelada pela central.');
+        setFase('erro');
+      } else if (ofertaNormalizada.statusDespacho === 'aceito') {
         setFase('aceita');
       } else if (ofertaNormalizada.statusDespacho === 'recusado') {
-        setErro('Esta oferta já foi recusada.');
-        setFase('erro');
+        setFase('recusada');
       } else if (ofertaNormalizada.statusDespacho === 'expirado') {
         setErro('Esta oferta expirou.');
-        setFase('erro');
-      } else if (
-        ofertaNormalizada.statusCorrida &&
-        ['concluida', 'cancelada'].includes(ofertaNormalizada.statusCorrida)
-      ) {
-        setErro(
-          ofertaNormalizada.statusCorrida === 'concluida'
-            ? 'Esta corrida já foi concluída.'
-            : 'Esta corrida foi cancelada.',
-        );
         setFase('erro');
       } else {
         setFase('oferta');
@@ -283,6 +279,9 @@ export default function Motorista() {
   async function aceitar() {
     const r = await chamarAcao('aceitar');
     if (r.ok) {
+      setOferta((o) =>
+        o ? { ...o, statusCorrida: r.status ?? 'aceita', statusDespacho: 'aceito' } : o,
+      );
       setFase('aceita');
       setMensagemAcao('Corrida aceita! Dirija-se ao ponto de embarque.');
     } else {
@@ -321,7 +320,10 @@ export default function Motorista() {
         await carregarOferta();
       }
       setMensagemAcao(mensagemOk);
-      if (acao === 'finalizada') setFase('concluida');
+      if (acao === 'finalizada') {
+        setOferta((o) => (o ? { ...o, statusCorrida: 'concluida' } : o));
+        setFase('concluida');
+      }
     } else {
       setErroAcao(r.erro ?? 'Não foi possível executar esta ação.');
     }

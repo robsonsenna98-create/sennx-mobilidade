@@ -28,14 +28,19 @@ export default function Login() {
   // Se já estiver logado, vai direto para a Central.
   useEffect(() => {
     let ativo = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!ativo) return;
-      if (data.session) {
-        navigate('/', { replace: true });
-      } else {
-        setChecandoSessao(false);
-      }
-    });
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!ativo) return;
+        if (data.session) {
+          navigate('/', { replace: true });
+        } else {
+          setChecandoSessao(false);
+        }
+      })
+      .catch(() => {
+        if (ativo) setChecandoSessao(false);
+      });
     return () => {
       ativo = false;
     };
@@ -49,10 +54,15 @@ export default function Login() {
       return;
     }
     setCarregando(true);
-    const { error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
+    let error: { message: string } | null = null;
+    try {
+      ({ error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      }));
+    } catch {
+      error = { message: 'Falha de conexão. Verifique a internet e tente novamente.' };
+    }
     setCarregando(false);
     if (error) {
       setErro(traduzErroLogin(error.message));

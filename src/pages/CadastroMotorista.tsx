@@ -70,10 +70,16 @@ export default function CadastroMotorista() {
       return;
     }
 
+    const digitos = form.telefone.replace(/\D/g, '');
+    const telefone = digitos.startsWith('55') && digitos.length > 11 ? digitos : `55${digitos}`;
+    if (telefone.length < 12 || telefone.length > 13) {
+      setErro('Informe um telefone/WhatsApp válido com DDD, ex.: (28) 99999-9999.');
+      return;
+    }
     setEnviando(true);
     const { error } = await supabase.from('mob_motoristas').insert({
       nome: form.nome.trim(),
-      telefone: form.telefone.trim(),
+      telefone,
       cpf: form.cpf.trim() || null,
       cnh: form.cnh.trim() || null,
       carro_modelo: form.carroModelo.trim(),

@@ -1,5 +1,5 @@
 // mob-cron-dispatch — tarefas periódicas da Sennx Mobilidade:
-//  1. Re-despacha ofertas 'enviado' há mais de 3 minutos sem resposta:
+//  1. Re-despacha ofertas 'enviado' há mais de 1 minuto sem resposta:
 //     marca o despacho como expirado e chama mob-dispatch para a corrida
 //     (a RPC escolhe o próximo motorista disponível).
 //  2. Despacha corridas 'agendada' cuja agendada_para esteja nos próximos
@@ -23,9 +23,10 @@ import {
   getSupabaseClient,
   invokeFunction,
   jsonResponse,
+  exigirAutenticado,
 } from "../_shared/mob.ts";
 
-const EXPIRACAO_MINUTOS = 3;
+const EXPIRACAO_SEGUNDOS = 60; // prazo aprovado: 1 minuto para Aceitar/Recusar
 // Despacho de agendadas: agendada_para entre 5 min no passado (folga para
 // o intervalo entre execuções do cron) e 30 min no futuro.
 const DESPACHO_ANTECIPACAO_MINUTOS = 30;
@@ -43,6 +44,8 @@ serve(async (req) => {
   }
 
   const supabase = getSupabaseClient();
+  const naoAutenticado = await exigirAutenticado(req, supabase);
+  if (naoAutenticado) return naoAutenticado;
 
   try {
     // Bloqueio por inadimplência: com a operação bloqueada, o despacho de
@@ -59,6 +62,8 @@ serve(async (req) => {
     const lembretes60 = await enviarLembretes(supabase, LEMBRETE_60_MIN, 60);
     const lembretes15 = await enviarLembretes(supabase, LEMBRETE_15_MIN, 15);
     const semMotorista = await retentarSemMotorista(supabase);
+    // Drena a fila de envio a cada ciclo (lembretes/despachos enfileirados).
+    const sender = await invokeFunction("mob-sender", {}).catch(() => null);
 
     return jsonResponse({
       ok: true,
@@ -69,6 +74,7 @@ serve(async (req) => {
       lembretes_60: lembretes60.length,
       lembretes_15: lembretes15.length,
       sem_motorista_retentados: semMotorista.length,
+      fila_envio: sender?.data ?? null,
       resultados: {
         expirados,
         agendadas,
@@ -84,9 +90,9 @@ serve(async (req) => {
   }
 });
 
-/** 1. Expira ofertas 'enviado' há mais de 3 min e re-despacha a corrida. */
+/** 1. Expira ofertas 'enviado' há mais de 60s e re-despacha ao próximo. */
 async function expirarDespachos(supabase: any): Promise<any[]> {
-  const limite = new Date(Date.now() - EXPIRACAO_MINUTOS * 60 * 1000).toISOString();
+  const limite = new Date(Date.now() - EXPIRACAO_SEGUNDOS * 1000).toISOString();
 
   const { data: expirados, error } = await supabase
     .from("mob_despachos")

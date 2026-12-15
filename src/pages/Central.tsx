@@ -66,7 +66,7 @@ import {
 
 const STATUS_AO_VIVO = ['solicitada', 'despachada', 'aceita', 'a_caminho', 'cheguei', 'em_andamento'];
 
-/** Edge function mob-whatsapp (verify_jwt = false): chamada com a chave publicável. */
+/** Edge function mob-whatsapp: chamada com o JWT do usuário logado (a função exige autenticação). */
 const WHATSAPP_FUNCTION_URL =
   `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/mob-whatsapp`;
 const WHATSAPP_ANON_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
@@ -100,6 +100,16 @@ function tempoAtras(iso: string | null | undefined): string {
   }
   const dias = Math.floor(horas / 24);
   return `há ${dias} dia${dias > 1 ? 's' : ''}`;
+}
+
+/** Data local (AAAA-MM-DD) no fuso da central — slice de ISO é UTC e vira o dia às 21h. */
+function dataLocal(isoOuData: string | Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(typeof isoOuData === 'string' ? new Date(isoOuData) : isoOuData);
 }
 
 type Aba =
@@ -631,15 +641,20 @@ export default function Central() {
   // Guarda de login: sem sessão, volta para /login.
   useEffect(() => {
     let ativo = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!ativo) return;
-      if (!data.session) {
-        navigate('/login', { replace: true });
-      } else {
-        setEmailUsuario(data.session.user.email ?? null);
-        setAutenticado(true);
-      }
-    });
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!ativo) return;
+        if (!data.session) {
+          navigate('/login', { replace: true });
+        } else {
+          setEmailUsuario(data.session.user.email ?? null);
+          setAutenticado(true);
+        }
+      })
+      .catch(() => {
+        if (ativo) navigate('/login', { replace: true });
+      });
     const { data: listener } = supabase.auth.onAuthStateChange((_evento, sessao) => {
       if (!sessao) navigate('/login', { replace: true });
     });
@@ -766,16 +781,29 @@ export default function Central() {
 
   const cancelar = useMutation({
     mutationFn: async ({ id, motivo }: { id: string; motivo: string }) => {
-      const { data, error } = await supabase.rpc('mob_cancelar_corrida', {
-        p_corrida_id: id,
-        p_motivo: motivo,
-      });
+      // Direto nas tabelas (RLS authenticated): a RPC mob_cancelar_corrida
+      // devolve ok:false quando não há despacho 'enviado' (o FOUND dela é
+      // do update em mob_despachos), mesmo tendo cancelado a corrida.
+      const { data, error } = await supabase
+        .from('mob_corridas')
+        .update({
+          status: 'cancelada',
+          motivo_cancelamento: motivo,
+          cancelada_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', id)
+        .not('status', 'in', '("concluida","cancelada")')
+        .select('id');
       if (error) throw error;
-      if (data && typeof data === 'object' && (data as { ok?: boolean }).ok === false) {
-        throw new Error(
-          (data as { erro?: string }).erro ?? 'Não foi possível cancelar a corrida.',
-        );
+      if (!data || data.length === 0) {
+        throw new Error('Corrida não encontrada ou já finalizada/cancelada.');
       }
+      await supabase
+        .from('mob_despachos')
+        .update({ status: 'expirado', respondido_at: new Date().toISOString() })
+        .eq('corrida_id', id)
+        .eq('status', 'enviado');
     },
     onSuccess: () => {
       setAviso('Corrida cancelada.');
@@ -795,10 +823,63 @@ export default function Central() {
         p_motorista_id: motoristaId,
       });
       if (error) throw error;
-      if (data && typeof data === 'object' && (data as { ok?: boolean }).ok === false) {
-        throw new Error(
-          (data as { erro?: string }).erro ?? 'Não foi possível redistribuir a corrida.',
-        );
+      const resultado = (data ?? {}) as {
+        ok?: boolean;
+        erro?: string;
+        despacho_id?: string;
+        despacho_aceito?: boolean;
+        motorista_id?: string;
+      };
+      if (resultado.ok === false) {
+        throw new Error(resultado.erro ?? 'Não foi possível redistribuir a corrida.');
+      }
+      // A RPC só cria o despacho/enfileira mensagens: sem chamar o
+      // mob-dispatch/mob-sender o motorista nunca era avisado no WhatsApp.
+      if (resultado.despacho_id && resultado.despacho_aceito) {
+        // Migration 0010: RPC já criou o despacho aceito e enfileirou o
+        // link; só drenar a fila.
+        await supabase.functions.invoke('mob-sender', { body: {} }).catch(() => null);
+      } else if (resultado.despacho_id) {
+        const { error: erroDispatch } = await supabase.functions.invoke('mob-dispatch', {
+          body: { corrida_id: id, despacho_id: resultado.despacho_id },
+        });
+        if (erroDispatch) {
+          throw new Error(
+            'Corrida redistribuída, mas o aviso ao motorista falhou. Tente redistribuir de novo.',
+          );
+        }
+      } else if (motoristaId) {
+        // Atribuição direta: a RPC não cria despacho, então o motorista
+        // ficava sem o link Aceitar/Recusar/a caminho/finalizar. Cria o
+        // despacho já aceito e enfileira a mensagem com o link da tela dele.
+        const { data: despacho, error: erroDespacho } = await supabase
+          .from('mob_despachos')
+          .insert({
+            corrida_id: id,
+            motorista_id: motoristaId,
+            status: 'aceito',
+            respondido_at: new Date().toISOString(),
+          })
+          .select('token')
+          .single();
+        const { data: motorista } = await supabase
+          .from('mob_motoristas')
+          .select('nome, telefone')
+          .eq('id', motoristaId)
+          .maybeSingle();
+        if (!erroDespacho && despacho?.token && motorista?.telefone) {
+          await supabase.from('mob_fila_envio').insert({
+            telefone_destino: motorista.telefone,
+            corpo:
+              `🚗 Você foi designado para uma corrida pela central. ` +
+              `Abra o link para ver os detalhes e usar os botões A caminho/Cheguei/Finalizar: ` +
+              `${window.location.origin}/motorista?token=${despacho.token}`,
+            tipo: 'texto',
+            corrida_id: id,
+            status: 'pendente',
+          });
+        }
+        await supabase.functions.invoke('mob-sender', { body: {} }).catch(() => null);
       }
     },
     onSuccess: () => {
@@ -881,7 +962,7 @@ export default function Central() {
     mutationFn: async ({ id, status }: { id: string; status: 'aprovado' | 'bloqueado' }) => {
       const { error } = await supabase
         .from('mob_motoristas')
-        .update({ status })
+        .update(status === 'bloqueado' ? { status, online: false } : { status })
         .eq('id', id);
       if (error) throw error;
     },
@@ -1017,8 +1098,8 @@ export default function Central() {
     const termo = busca.trim().toLowerCase();
     return lista.filter((c) => {
       if (filtroStatus && c.status !== filtroStatus) return false;
-      if (dataInicio && c.created_at.slice(0, 10) < dataInicio) return false;
-      if (dataFim && c.created_at.slice(0, 10) > dataFim) return false;
+      if (dataInicio && dataLocal(c.created_at) < dataInicio) return false;
+      if (dataFim && dataLocal(c.created_at) > dataFim) return false;
       if (termo) {
         const alvo = [
           c.mob_passageiros?.nome ?? '',
@@ -1055,15 +1136,13 @@ export default function Central() {
   const dashboard = useMemo(() => {
     const lista = dashboardCorridas.data ?? [];
     const agora = new Date();
-    const hoje = agora.toISOString().slice(0, 10);
-    const ontemData = new Date(agora);
-    ontemData.setDate(agora.getDate() - 1);
-    const ontem = ontemData.toISOString().slice(0, 10);
+    const hoje = dataLocal(agora);
+    const ontem = dataLocal(new Date(agora.getTime() - 24 * 60 * 60 * 1000));
     const duasHorasAtras = agora.getTime() - 2 * 60 * 60 * 1000;
-    const doDia = lista.filter((c) => c.created_at.slice(0, 10) === hoje);
+    const doDia = lista.filter((c) => dataLocal(c.created_at) === hoje);
     const concluidasDia = doDia.filter((c) => c.status === 'concluida');
     const concluidasOntem = lista.filter(
-      (c) => c.status === 'concluida' && c.created_at.slice(0, 10) === ontem,
+      (c) => c.status === 'concluida' && dataLocal(c.created_at) === ontem,
     );
     const emAndamento = doDia.filter((c) => STATUS_CORRIDA_ATIVA.includes(c.status));
     const soma = (arr: Corrida[]) => arr.reduce((s, c) => s + Number(c.preco ?? 0), 0);
@@ -1121,15 +1200,13 @@ export default function Central() {
     const concluidas = financeiroCorridas.data ?? [];
     const taxaPct = Number(config.data?.tarifa.taxa_central_pct ?? 0);
     const hoje = new Date();
-    const hojeStr = hoje.toISOString().slice(0, 10);
-    const semanaInicio = new Date(hoje);
-    semanaInicio.setDate(hoje.getDate() - 6);
-    const semanaStr = semanaInicio.toISOString().slice(0, 10);
-    const mesStr = hoje.toISOString().slice(0, 7);
+    const hojeStr = dataLocal(hoje);
+    const semanaStr = dataLocal(new Date(hoje.getTime() - 6 * 24 * 60 * 60 * 1000));
+    const mesStr = hojeStr.slice(0, 7);
     const soma = (arr: Corrida[]) => arr.reduce((s, c) => s + Number(c.preco ?? 0), 0);
-    const doDia = concluidas.filter((c) => c.created_at.slice(0, 10) === hojeStr);
-    const daSemana = concluidas.filter((c) => c.created_at.slice(0, 10) >= semanaStr);
-    const doMes = concluidas.filter((c) => c.created_at.slice(0, 7) === mesStr);
+    const doDia = concluidas.filter((c) => dataLocal(c.created_at) === hojeStr);
+    const daSemana = concluidas.filter((c) => dataLocal(c.created_at) >= semanaStr);
+    const doMes = concluidas.filter((c) => dataLocal(c.created_at).slice(0, 7) === mesStr);
     const porMotorista = new Map<string, { nome: string; total: number; corridas: number }>();
     for (const c of doMes) {
       const id = c.motorista_id ?? 'sem-motorista';
@@ -1332,6 +1409,11 @@ export default function Central() {
         : digitosNumero.startsWith('55')
           ? digitosNumero
           : `55${digitosNumero}`;
+    const { data: whatsappFresco } = await supabase
+      .from('mob_config')
+      .select('value')
+      .eq('key', 'whatsapp')
+      .maybeSingle();
     const { error } = await supabase.from('mob_config').upsert([
       { key: 'tarifa', value: tarifaForm },
       { key: 'cobertura', value: coberturaSalvar },
@@ -1339,7 +1421,8 @@ export default function Central() {
       {
         key: 'whatsapp',
         value: {
-          ...(whatsappAtual ?? { instancia: 'sennx-mobilidade' }),
+          ...((whatsappFresco?.value as WhatsappConfig | undefined) ??
+            whatsappAtual ?? { instancia: 'sennx-mobilidade' }),
           numero_central: numeroCentralSalvar,
           instancia: 'sennx-mobilidade',
         },
@@ -1369,6 +1452,12 @@ export default function Central() {
     setWhatsappCarregando(true);
     setWhatsappErro(null);
     try {
+      const { data: sessao } = await supabase.auth.getSession();
+      const tokenUsuario = sessao.session?.access_token;
+      if (!tokenUsuario) {
+        setWhatsappErro('Sessão expirada. Saia e entre novamente para usar o WhatsApp.');
+        return;
+      }
       const resp = await fetch(WHATSAPP_FUNCTION_URL, {
         method: 'POST',
         // Sem timeout, uma chamada travada deixava whatsappCarregando=true
@@ -1377,7 +1466,7 @@ export default function Central() {
         headers: {
           'Content-Type': 'application/json',
           apikey: WHATSAPP_ANON_KEY,
-          Authorization: `Bearer ${WHATSAPP_ANON_KEY}`,
+          Authorization: `Bearer ${tokenUsuario}`,
         },
         body: JSON.stringify({ action: acao }),
       });
@@ -1464,9 +1553,18 @@ export default function Central() {
       );
       return;
     }
+    const digitosTelefone = motoristaForm.telefone.replace(/\D/g, '');
+    const telefoneNormalizado =
+      digitosTelefone.startsWith('55') && digitosTelefone.length > 11
+        ? digitosTelefone
+        : `55${digitosTelefone}`;
+    if (telefoneNormalizado.length < 12 || telefoneNormalizado.length > 13) {
+      setErroGeral('Informe um telefone/WhatsApp válido com DDD, ex.: (28) 99999-9999.');
+      return;
+    }
     cadastrarMotorista.mutate({
       nome: motoristaForm.nome.trim(),
-      telefone: motoristaForm.telefone.trim(),
+      telefone: telefoneNormalizado,
       cpf: motoristaForm.cpf.trim() || null,
       cnh: motoristaForm.cnh.trim() || null,
       carro_modelo: motoristaForm.carroModelo.trim(),

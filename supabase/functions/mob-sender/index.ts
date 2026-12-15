@@ -13,6 +13,7 @@ import {
   jsonResponse,
   sendButtonsViaEvolution,
   sendViaEvolution,
+  exigirAutenticado,
 } from "../_shared/mob.ts";
 
 const BATCH_LIMIT = 10;
@@ -24,6 +25,8 @@ serve(async (req) => {
   }
 
   const supabase = getSupabaseClient();
+  const naoAutenticado = await exigirAutenticado(req, supabase);
+  if (naoAutenticado) return naoAutenticado;
 
   try {
     const config = await getMobConfig(supabase);

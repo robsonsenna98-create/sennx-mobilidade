@@ -552,3 +552,32 @@ export async function invokeFunction(
   }
   return { ok: res.ok, status: res.status, data };
 }
+
+/**
+ * Trava de autenticação das funções internas/administrativas.
+ * verify_jwt=true NÃO basta: a chave anon (pública, vai no bundle) é um
+ * JWT válido e passava. Sem esta trava, qualquer pessoa com a chave anon
+ * podia desconectar o WhatsApp (mob-whatsapp era verify_jwt=false sem
+ * checagem nenhuma), disparar despacho/sender/cron ou injetar conversa
+ * falsa no orchestrator. Aceita: service key (chamadas internas via
+ * invokeFunction) ou JWT de usuário logado da Central. Anon/sem token: 401.
+ * Retorna a Response de erro, ou null quando autorizado.
+ */
+export async function exigirAutenticado(
+  req: Request,
+  supabase: any,
+): Promise<Response | null> {
+  const auth = req.headers.get("Authorization") ?? "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!token) {
+    return jsonResponse({ ok: false, success: false, error: "Não autenticado.", erro: "nao_autenticado" }, 401);
+  }
+  if (token === (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "")) return null;
+  try {
+    const { data, error } = await supabase.auth.getUser(token);
+    if (!error && data?.user) return null;
+  } catch {
+    // cai no 401 abaixo
+  }
+  return jsonResponse({ ok: false, success: false, error: "Não autenticado.", erro: "nao_autenticado" }, 401);
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import {
@@ -83,6 +83,8 @@ function tituloPorStatus(status: string): string {
     case 'aceita':
     case 'a_caminho':
       return 'Seu motorista está a caminho';
+    case 'cheguei':
+      return 'Seu motorista chegou ao embarque';
     case 'em_andamento':
       return 'Corrida em andamento';
     case 'concluida':
@@ -102,6 +104,7 @@ export default function Acompanhar() {
   const [estado, setEstado] = useState<Estado>('carregando');
   const [dados, setDados] = useState<TrackingData | null>(null);
   const [erroMsg, setErroMsg] = useState<string | null>(null);
+  const dadosRef = useRef<TrackingData | null>(null);
 
   const buscar = useCallback(async () => {
     if (!id) {
@@ -130,6 +133,7 @@ export default function Acompanhar() {
         alvo?: string | null;
       };
       if (!resp.ok || data.ok === false || !data.corrida) {
+        if (dadosRef.current && data.erro !== 'corrida_nao_encontrada') return;
         if (data.erro === 'corrida_nao_encontrada') {
           setEstado('nao-encontrada');
         } else {
@@ -155,8 +159,18 @@ export default function Acompanhar() {
         alvo:
           data.alvo === 'embarque' || data.alvo === 'destino' ? data.alvo : null,
       });
+      dadosRef.current = {
+        corrida: data.corrida,
+        motorista: data.motorista ?? null,
+        passageiro_nome: data.passageiro_nome ?? null,
+        pagamento: data.pagamento ?? null,
+        distancia_km: typeof data.distancia_km === 'number' ? data.distancia_km : null,
+        tempo_estimado_min: typeof data.tempo_estimado_min === 'number' ? data.tempo_estimado_min : null,
+        alvo: data.alvo === 'embarque' || data.alvo === 'destino' ? data.alvo : null,
+      };
       setEstado('ok');
     } catch {
+      if (dadosRef.current) return; // polling: mantém a última tela boa
       setErroMsg('Falha de conexão. Verifique a internet e tente novamente.');
       setEstado('erro');
     }
@@ -195,11 +209,18 @@ export default function Acompanhar() {
     if (!copiaECola) return;
     try {
       await navigator.clipboard.writeText(copiaECola);
-      setCopiado(true);
-      window.setTimeout(() => setCopiado(false), 2000);
     } catch {
-      // Sem acesso à área de transferência: o passageiro copia manualmente.
+      const ta = document.createElement('textarea');
+      ta.value = copiaECola;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch { /* copia manual do texto visível */ }
+      document.body.removeChild(ta);
     }
+    setCopiado(true);
+    window.setTimeout(() => setCopiado(false), 2000);
   }
 
   const distanciaMotoristaOrigem = useMemo(() => {
@@ -228,7 +249,7 @@ export default function Acompanhar() {
   // corrida está em andamento; depois de concluída/cancelada ela é ocultada.
   const mostrarEstimativa =
     dados?.motorista != null &&
-    ['aceita', 'a_caminho', 'em_andamento'].includes(dados.corrida.status);
+    ['aceita', 'a_caminho', 'cheguei', 'em_andamento'].includes(dados.corrida.status);
 
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-background p-4">

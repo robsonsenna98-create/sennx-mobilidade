@@ -60,6 +60,7 @@ import {
   invokeFunction,
   isHorarioNoturno,
   jsonResponse,
+  exigirAutenticado,
 } from "../_shared/mob.ts";
 
 declare const EdgeRuntime: {
@@ -326,6 +327,8 @@ serve(async (req) => {
   }
 
   const supabase = getSupabaseClient();
+  const naoAutenticado = await exigirAutenticado(req, supabase);
+  if (naoAutenticado) return naoAutenticado;
   const geminiApiKey = Deno.env.get("GEMINI_API_KEY");
 
   try {
