@@ -17,16 +17,27 @@ function traduzErroLogin(mensagem: string): string {
   return mensagem || 'Não foi possível entrar. Tente novamente.';
 }
 
+// Link de recuperação de senha chega com type=recovery no hash; o Supabase
+// cria a sessão a partir dele, então mostramos "definir nova senha" em vez
+// de entrar direto na Central.
+const HASH_INICIAL = typeof window !== 'undefined' ? window.location.hash : '';
+const VEIO_DE_RECUPERACAO = HASH_INICIAL.includes('type=recovery');
+
 export default function Login() {
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
   const [carregando, setCarregando] = useState(false);
-  const [checandoSessao, setChecandoSessao] = useState(true);
+  const [checandoSessao, setChecandoSessao] = useState(!VEIO_DE_RECUPERACAO);
+  const [recuperandoSenha, setRecuperandoSenha] = useState(VEIO_DE_RECUPERACAO);
+  const [novaSenha, setNovaSenha] = useState('');
+  const [confirmacao, setConfirmacao] = useState('');
 
   // Se já estiver logado, vai direto para a Central.
   useEffect(() => {
+    if (VEIO_DE_RECUPERACAO) return;
     let ativo = true;
     supabase.auth
       .getSession()
@@ -71,6 +82,36 @@ export default function Login() {
     navigate('/', { replace: true });
   }
 
+  async function esqueciSenha() {
+    const alvo = email.trim().toLowerCase();
+    if (!alvo) {
+      setErro('Digite o seu e-mail acima e clique em "Esqueci minha senha".');
+      return;
+    }
+    setCarregando(true); setErro(null); setAviso(null);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(alvo, {
+        redirectTo: `${window.location.origin}/login`,
+      });
+      if (error) setErro(traduzErroLogin(error.message));
+      else setAviso('Se este e-mail tiver conta, enviamos um link para definir uma nova senha. Confira a caixa de entrada (e o spam).');
+    } catch {
+      setErro('Falha de conexão ao enviar o link. Tente novamente.');
+    } finally { setCarregando(false); }
+  }
+
+  async function salvarNovaSenha(e: React.FormEvent) {
+    e.preventDefault();
+    if (novaSenha.length < 8) { setErro('A nova senha precisa de pelo menos 8 caracteres.'); return; }
+    if (novaSenha !== confirmacao) { setErro('As senhas não conferem.'); return; }
+    setCarregando(true); setErro(null);
+    const { error } = await supabase.auth.updateUser({ password: novaSenha });
+    setCarregando(false);
+    if (error) { setErro(traduzErroLogin(error.message)); return; }
+    setRecuperandoSenha(false);
+    navigate('/', { replace: true });
+  }
+
   if (checandoSessao) {
     return (
       <div className="flex min-h-screen items-center justify-center">
@@ -96,11 +137,39 @@ export default function Login() {
         </div>
 
         <div className="rounded-[2rem] border border-border/70 bg-card/90 p-6 shadow-[0_25px_60px_-20px_rgba(13,148,136,0.45)] backdrop-blur sm:p-8">
-          <h2 className="text-lg font-semibold">Entrar na Central</h2>
+          <h2 className="text-lg font-semibold">{recuperandoSenha ? 'Definir nova senha' : 'Entrar na Central'}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Use o e-mail e a senha da sua conta Sennx.
+            {recuperandoSenha
+              ? 'Você chegou pelo link de recuperação. Defina a nova senha da sua conta Sennx.'
+              : 'Use o e-mail e a senha da sua conta Sennx.'}
           </p>
 
+          {recuperandoSenha ? (
+          <form onSubmit={salvarNovaSenha} className="mt-6 space-y-4">
+            <div className="space-y-2">
+              <label htmlFor="nova-senha" className="text-sm font-medium">Nova senha</label>
+              <input id="nova-senha" type="password" autoComplete="new-password" placeholder="••••••••"
+                value={novaSenha} onChange={(e) => setNovaSenha(e.target.value)}
+                className="w-full rounded-xl border border-input bg-background/80 px-3 py-3 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20" />
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="confirmar-senha" className="text-sm font-medium">Confirmar nova senha</label>
+              <input id="confirmar-senha" type="password" autoComplete="new-password" placeholder="••••••••"
+                value={confirmacao} onChange={(e) => setConfirmacao(e.target.value)}
+                className="w-full rounded-xl border border-input bg-background/80 px-3 py-3 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20" />
+            </div>
+            {erro && (
+              <div role="alert" className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><span>{erro}</span>
+              </div>
+            )}
+            <button type="submit" disabled={carregando}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-600/30 transition hover:brightness-110 active:scale-[0.99] disabled:opacity-60">
+              {carregando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
+              {carregando ? 'Salvando…' : 'Salvar nova senha e entrar'}
+            </button>
+          </form>
+          ) : (
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <div className="space-y-2">
               <label htmlFor="email" className="text-sm font-medium">
@@ -147,6 +216,17 @@ export default function Login() {
                 <span>{erro}</span>
               </div>
             )}
+            {!erro && HASH_INICIAL.includes('error') && (
+              <div role="alert" className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>O link usado expirou ou já foi utilizado. Peça um novo em "Esqueci minha senha".</span>
+              </div>
+            )}
+            {aviso && (
+              <div className="rounded-md border border-teal-600/30 bg-teal-600/10 px-3 py-2 text-sm text-teal-800 dark:text-teal-200">
+                {aviso}
+              </div>
+            )}
 
             <button
               type="submit"
@@ -160,7 +240,12 @@ export default function Login() {
               )}
               {carregando ? 'Entrando…' : 'Entrar'}
             </button>
+            <button type="button" onClick={() => void esqueciSenha()} disabled={carregando}
+              className="w-full py-1 text-sm font-medium text-teal-700 hover:underline disabled:opacity-60 dark:text-teal-300">
+              Esqueci minha senha
+            </button>
           </form>
+          )}
 
           <div className="mt-6 border-t border-border pt-4 text-center text-sm text-muted-foreground">
             Sou motorista?{' '}
