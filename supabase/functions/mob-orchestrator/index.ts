@@ -266,10 +266,13 @@ ESTILO WHATSAPP:
 - Status: chame consultar_status. Cancelar: chame cancelar_corrida. Pediu humano: diga que um atendente da central assume.
 - Corrida concluída/cancelada e novo pedido: comece um pedido novo, sem misturar dados da corrida anterior.
 
-FICHA DO CLIENTE (cadastro automático pelo telefone do WhatsApp):
-- Nome: ${nome ?? "não informado — na primeira mensagem pergunte como pode chamá-lo e salve com salvar_nome_cliente; não repita o cadastro depois"}.
+FICHA DO CLIENTE (salva automaticamente; campos exatos):
+- Nome do cliente: ${nome ?? "não informado — na primeira mensagem pergunte o nome e salve com salvar_nome_cliente; não repita o cadastro depois"}.
+- Número: telefone do WhatsApp (automático, nunca pergunte).
+- Partindo de onde: ${ficha?.origemFrequente ?? "ainda não registrado"}${ficha?.origemFrequente ? " — se ele não disser a origem, pergunte se parte de lá de novo" : ""}.
+- Destino: ${ficha?.destinoFrequente ?? "ainda não registrado"}.
+- Forma de pagamento: ${ficha?.formaPagamento ?? "ainda não registrada"}${ficha?.formaPagamento ? " (a que ele costuma usar; confirme na etapa 4 sem presumir)" : ""}.
 - Corridas anteriores: ${ficha?.totalCorridas ?? 0}${ficha?.totalCorridas > 0 ? " (cliente recorrente: cumprimente pelo nome, sem pedir cadastro de novo)" : ""}.
-- Endereço de origem frequente: ${ficha?.origemFrequente ?? "nenhum ainda"}${ficha?.origemFrequente ? " — se ele não disser a origem, pergunte se sai de lá de novo" : ""}.
 Estado atual da conversa (JSON): ${JSON.stringify(estado ?? {})}`;
 }
 
@@ -381,19 +384,26 @@ serve(async (req) => {
     if (passageiro?.id) {
       const { data: corridasCliente } = await supabase
         .from("mob_corridas")
-        .select("origem_texto, status, created_at")
+        .select("origem_texto, destino_texto, forma_pagamento, status, created_at")
         .eq("passageiro_id", passageiro.id)
         .order("created_at", { ascending: false })
         .limit(50);
       const lista = corridasCliente ?? [];
-      const contagem = new Map<string, number>();
-      for (const c of lista) {
-        if (c.origem_texto && !String(c.origem_texto).startsWith("LOCALIZACAO")) {
-          contagem.set(c.origem_texto, (contagem.get(c.origem_texto) ?? 0) + 1);
+      const maisFrequente = (campo: string) => {
+        const contagem = new Map<string, number>();
+        for (const c of lista) {
+          const v = c[campo];
+          if (v && !String(v).startsWith("LOCALIZACAO")) contagem.set(v, (contagem.get(v) ?? 0) + 1);
         }
-      }
-      const frequente = [...contagem.entries()].sort((a, b) => b[1] - a[1])[0];
-      ficha = { totalCorridas: lista.length, origemFrequente: frequente?.[0] ?? null, ultimaCorrida: lista[0]?.created_at ?? null };
+        return [...contagem.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+      };
+      ficha = {
+        totalCorridas: lista.length,
+        origemFrequente: maisFrequente("origem_texto"),
+        destinoFrequente: maisFrequente("destino_texto"),
+        formaPagamento: maisFrequente("forma_pagamento"),
+        ultimaCorrida: lista[0]?.created_at ?? null,
+      };
     }
 
     const config = await getMobConfig(supabase);

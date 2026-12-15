@@ -2534,7 +2534,7 @@ export default function Central() {
         {aba === 'clientes' && (
           <section>
             <h2 className="mb-1 text-xl font-bold tracking-tight">Clientes</h2>
-            <p className="mb-4 text-sm text-muted-foreground">Ficha criada automaticamente quando o cliente chama no WhatsApp: nome, telefone, endereço frequente e histórico de corridas.</p>
+            <p className="mb-4 text-sm text-muted-foreground">Ficha salva automaticamente: nome do cliente, número, partindo de onde, destino e forma de pagamento.</p>
             {clientes.isLoading && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Carregando clientes…</p>}
             {clientes.isError && <p className="text-sm text-destructive">Erro ao carregar clientes: {(clientes.error as Error).message}</p>}
             {clientes.data && clientes.data.length === 0 && <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-8 text-center text-sm text-muted-foreground">Nenhum cliente ainda — a ficha nasce sozinha na primeira conversa com a Eva.</p>}
@@ -2543,6 +2543,9 @@ export default function Central() {
                 const origens = new Map<string, number>();
                 c.corridas.forEach((r: any) => { if (r.origem_texto) origens.set(r.origem_texto, (origens.get(r.origem_texto) ?? 0) + 1); });
                 const frequente = [...origens.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+                const maisFrequente = (campo: string) => { const m = new Map<string, number>(); c.corridas.forEach((r: any) => { if (r[campo]) m.set(r[campo], (m.get(r[campo]) ?? 0) + 1); }); return [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]; };
+                const destinoFrequente = maisFrequente('destino_texto');
+                const formaPagamento = maisFrequente('forma_pagamento');
                 const aberto = clienteAbertoId === c.id;
                 return (
                   <div key={c.id} className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)]">
@@ -2550,8 +2553,13 @@ export default function Central() {
                       <p className="font-medium">{c.nome || 'Sem nome ainda'}</p>
                       <span className="rounded-full bg-teal-500/10 px-2.5 py-1 text-xs font-medium text-teal-700 dark:text-teal-300">{c.corridas.length} corrida{c.corridas.length === 1 ? '' : 's'}</span>
                     </div>
-                    <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground"><Phone className="h-3.5 w-3.5" /> {maskTelefone(c.telefone)}</p>
-                    {frequente && <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground"><MapPin className="h-3.5 w-3.5" /> Sai geralmente de: {frequente}</p>}
+                    <dl className="mt-2 grid gap-1 text-sm">
+                      <div className="flex gap-2"><dt className="font-medium">Nome do cliente:</dt><dd className="text-muted-foreground">{c.nome || '—'}</dd></div>
+                      <div className="flex gap-2"><dt className="font-medium">Número:</dt><dd className="text-muted-foreground">{maskTelefone(c.telefone)}</dd></div>
+                      <div className="flex gap-2"><dt className="font-medium">Partindo de onde:</dt><dd className="text-muted-foreground">{frequente || '—'}</dd></div>
+                      <div className="flex gap-2"><dt className="font-medium">Destino:</dt><dd className="text-muted-foreground">{destinoFrequente || '—'}</dd></div>
+                      <div className="flex gap-2"><dt className="font-medium">Forma de pagamento:</dt><dd className="text-muted-foreground">{formaPagamento ? (formaPagamento === 'pix' ? 'Pix' : 'Dinheiro') : '—'}</dd></div>
+                    </dl>
                     <p className="mt-1 text-xs text-muted-foreground">Cliente desde {formatDateTime(c.created_at)}{c.corridas[0] ? ` · última corrida ${formatDateTime(c.corridas[0].created_at)}` : ''}</p>
                     <button type="button" onClick={() => setClienteAbertoId(aberto ? null : c.id)} className="mt-3 rounded-xl bg-gradient-to-r from-teal-500 to-blue-600 px-3.5 py-2 text-sm font-medium text-white shadow">
                       {aberto ? 'Fechar histórico' : 'Ver histórico'}
