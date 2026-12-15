@@ -251,18 +251,37 @@ export default function Acompanhar() {
     dados?.motorista != null &&
     ['aceita', 'a_caminho', 'cheguei', 'em_andamento'].includes(dados.corrida.status);
 
+  const etapaAtual = (() => {
+    switch (dados?.corrida.status) {
+      case 'aceita':
+      case 'a_caminho':
+        return 1;
+      case 'cheguei':
+        return 2;
+      case 'em_andamento':
+        return 3;
+      case 'concluida':
+        return 4;
+      default:
+        return 0;
+    }
+  })();
+  const etapas = ['Aguardando', 'A caminho', 'Chegou', 'Em corrida', 'Concluída'];
+
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-background p-4">
+    <div className="relative flex min-h-screen justify-center bg-background px-3 py-5 sm:p-4">
       <div className="absolute right-4 top-4">
         <ThemeToggle />
       </div>
       <div className="w-full max-w-lg">
-        <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-[1.3rem] bg-gradient-to-br from-teal-500 to-sky-600 text-white shadow-xl shadow-teal-600/35">
-            <CarTaxiFront className="h-8 w-8" />
+        <div className="mb-4 flex items-center gap-3">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-500 to-sky-600 text-white shadow-lg shadow-teal-600/35">
+            <CarTaxiFront className="h-6 w-6" />
           </div>
-          <h1 className="text-xl font-bold">Sennx Mobilidade</h1>
-          <p className="text-sm text-muted-foreground">Acompanhar corrida — Marataízes/ES</p>
+          <div>
+            <h1 className="text-lg font-bold leading-tight">Sennx Mobilidade</h1>
+            <p className="text-xs text-muted-foreground">Acompanhar corrida — Marataízes/ES</p>
+          </div>
         </div>
 
         {estado === 'carregando' && (
@@ -299,7 +318,103 @@ export default function Acompanhar() {
 
         {estado === 'ok' && dados && (
           <div className="space-y-4">
-            <div className="rounded-[2rem] border border-border/70 bg-card/90 p-6 shadow-[0_25px_60px_-20px_rgba(13,148,136,0.45)] backdrop-blur">
+            {/* Mapa em destaque, com status e estimativa sobrepostos */}
+            <div className="relative">
+              <MapaCorrida
+                origem={
+                  dados.corrida.origem_lat != null && dados.corrida.origem_lng != null
+                    ? {
+                        lat: dados.corrida.origem_lat,
+                        lng: dados.corrida.origem_lng,
+                        texto: dados.corrida.origem_texto,
+                      }
+                    : null
+                }
+                destino={
+                  dados.corrida.destino_lat != null && dados.corrida.destino_lng != null
+                    ? {
+                        lat: dados.corrida.destino_lat,
+                        lng: dados.corrida.destino_lng,
+                        texto: dados.corrida.destino_texto,
+                      }
+                    : null
+                }
+                motorista={
+                  dados.motorista && dados.motorista.lat != null && dados.motorista.lng != null
+                    ? {
+                        lat: dados.motorista.lat,
+                        lng: dados.motorista.lng,
+                        nome: dados.motorista.nome,
+                        carro: [dados.motorista.carro_modelo, dados.motorista.carro_cor, dados.motorista.carro_placa]
+                          .filter(Boolean)
+                          .join(' · '),
+                      }
+                    : null
+                }
+                altura="min(52vh, 420px)"
+                semLegenda
+              />
+              <div className="pointer-events-none absolute left-3 top-3 z-[1001] flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur">
+                  <span className="relative flex h-2 w-2">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                  </span>
+                  {tituloPorStatus(dados.corrida.status)}
+                </span>
+                {mostrarEstimativa && (distanciaEstimada != null || tempoEstimado != null) && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white/90 px-3 py-1.5 text-xs font-semibold text-teal-800 shadow-lg backdrop-blur">
+                    <Navigation className="h-3.5 w-3.5" />
+                    {distanciaEstimada != null ? formatarDistanciaKm(distanciaEstimada) : ''}
+                    {tempoEstimado != null ? ` · ~${Math.round(tempoEstimado)} min` : ''}
+                    {alvoEstimativa === 'destino' ? ' até o destino' : ' até você'}
+                  </span>
+                )}
+              </div>
+              <span className="pointer-events-none absolute bottom-3 right-3 z-[1001] rounded-full bg-slate-900/70 px-2.5 py-1 text-[10px] font-medium text-white backdrop-blur">
+                Atualiza a cada 10s
+              </span>
+            </div>
+
+            <div className="rounded-[2rem] border border-border/70 bg-card/90 p-5 shadow-[0_25px_60px_-20px_rgba(13,148,136,0.45)] backdrop-blur sm:p-6">
+              {/* Progresso da corrida */}
+              {dados.corrida.status !== 'cancelada' && dados.corrida.status !== 'sem_motorista' && (
+                <div className="mb-5">
+                  <div className="flex items-center">
+                    {etapas.map((etapa, i) => (
+                      <div key={etapa} className={cn('flex items-center', i < etapas.length - 1 && 'flex-1')}>
+                        <span
+                          className={cn(
+                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold transition-colors',
+                            i < etapaAtual
+                              ? 'bg-teal-600 text-white'
+                              : i === etapaAtual
+                                ? 'bg-gradient-to-br from-teal-500 to-sky-600 text-white ring-4 ring-teal-500/25'
+                                : 'bg-muted text-muted-foreground',
+                          )}
+                        >
+                          {i < etapaAtual ? <Check className="h-3.5 w-3.5" /> : i + 1}
+                        </span>
+                        {i < etapas.length - 1 && (
+                          <span
+                            className={cn(
+                              'mx-1 h-1 flex-1 rounded-full',
+                              i < etapaAtual ? 'bg-teal-600' : 'bg-muted',
+                            )}
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-1.5 flex justify-between text-[10px] font-medium text-muted-foreground">
+                    {etapas.map((etapa, i) => (
+                      <span key={etapa} className={cn(i === etapaAtual && 'font-bold text-teal-700 dark:text-teal-300')}>
+                        {etapa}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span
                   className={cn(
@@ -393,23 +508,30 @@ export default function Acompanhar() {
                 </div>
               )}
 
-              <div className="mt-4 space-y-3">
-                <p className="flex items-start gap-2 text-sm">
-                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+              <div className="relative mt-5 space-y-4 pl-1">
+                <span className="absolute bottom-4 left-[13px] top-4 w-0.5 rounded bg-gradient-to-b from-teal-500 via-sky-500 to-rose-500 opacity-60" />
+                <p className="relative flex items-start gap-3 text-sm">
+                  <span className="z-10 mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-600 text-white ring-4 ring-teal-600/20">
+                    <MapPin className="h-3.5 w-3.5" />
+                  </span>
                   <span>
-                    <strong>Origem:</strong> {dados.corrida.origem_texto}
+                    <span className="block text-[11px] font-bold uppercase tracking-wide text-teal-700 dark:text-teal-300">Origem</span>
+                    {dados.corrida.origem_texto}
                     {dados.corrida.origem_bairro ? ` (${dados.corrida.origem_bairro})` : ''}
                   </span>
                 </p>
-                <p className="flex items-start gap-2 text-sm">
-                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                <p className="relative flex items-start gap-3 text-sm">
+                  <span className="z-10 mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-600 text-white ring-4 ring-rose-600/20">
+                    <MapPin className="h-3.5 w-3.5" />
+                  </span>
                   <span>
-                    <strong>Destino:</strong> {dados.corrida.destino_texto}
+                    <span className="block text-[11px] font-bold uppercase tracking-wide text-rose-700 dark:text-rose-300">Destino</span>
+                    {dados.corrida.destino_texto}
                     {dados.corrida.destino_bairro ? ` (${dados.corrida.destino_bairro})` : ''}
                   </span>
                 </p>
-                <p className="flex items-center gap-2 text-sm">
-                  <Route className="h-4 w-4 shrink-0 text-muted-foreground" />
+                <p className="relative flex items-center gap-3 pl-9 text-sm text-muted-foreground">
+                  <Route className="h-4 w-4 shrink-0" />
                   <span>
                     {dados.corrida.distancia_km != null
                       ? `${Number(dados.corrida.distancia_km).toFixed(1)} km`
@@ -421,11 +543,11 @@ export default function Acompanhar() {
                 </p>
               </div>
 
-              <div className="mt-5 rounded-xl bg-accent/60 p-4 text-center">
-                <p className="text-xs font-medium uppercase tracking-wide text-accent-foreground">
+              <div className="mt-5 rounded-3xl bg-gradient-to-br from-teal-600 to-sky-700 p-4 text-center text-white shadow-lg shadow-teal-700/30">
+                <p className="text-[11px] font-bold uppercase tracking-widest text-teal-100">
                   Valor da corrida
                 </p>
-                <p className="mt-1 text-3xl font-bold text-accent-foreground">
+                <p className="mt-1 text-3xl font-extrabold tracking-tight">
                   {formatBRL(dados.corrida.preco)}
                 </p>
               </div>
@@ -487,39 +609,6 @@ export default function Acompanhar() {
                 )}
             </div>
 
-            <MapaCorrida
-              origem={
-                dados.corrida.origem_lat != null && dados.corrida.origem_lng != null
-                  ? {
-                      lat: dados.corrida.origem_lat,
-                      lng: dados.corrida.origem_lng,
-                      texto: dados.corrida.origem_texto,
-                    }
-                  : null
-              }
-              destino={
-                dados.corrida.destino_lat != null && dados.corrida.destino_lng != null
-                  ? {
-                      lat: dados.corrida.destino_lat,
-                      lng: dados.corrida.destino_lng,
-                      texto: dados.corrida.destino_texto,
-                    }
-                  : null
-              }
-              motorista={
-                dados.motorista && dados.motorista.lat != null && dados.motorista.lng != null
-                  ? {
-                      lat: dados.motorista.lat,
-                      lng: dados.motorista.lng,
-                      nome: dados.motorista.nome,
-                      carro: [dados.motorista.carro_modelo, dados.motorista.carro_cor, dados.motorista.carro_placa]
-                        .filter(Boolean)
-                        .join(' · '),
-                    }
-                  : null
-              }
-              altura="320px"
-            />
           </div>
         )}
       </div>
