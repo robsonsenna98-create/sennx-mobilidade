@@ -250,6 +250,106 @@ export function formatBRL(valor: number | null | undefined): string {
   return valor.toFixed(2).replace(".", ",");
 }
 
+/** Prazo para o motorista aceitar/recusar a oferta antes de passar ao próximo. */
+export const OFERTA_MOTORISTA_TIMEOUT_SEGUNDOS = 60;
+
+/** Link de mapa do ponto de embarque (coordenadas quando houver; senão o texto). */
+export function linkMapaOrigem(
+  origemTexto: string | null | undefined,
+  origemLat: number | string | null | undefined,
+  origemLng: number | string | null | undefined,
+): string {
+  const lat = Number(origemLat);
+  const lng = Number(origemLng);
+  const query = Number.isFinite(lat) && Number.isFinite(lng) && origemLat != null && origemLng != null
+    ? `${lat},${lng}`
+    : `${origemTexto ?? ""}, Marataízes - ES`;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
+export interface OfertaMotoristaInput {
+  clienteNome?: string | null;
+  clienteTelefone?: string | null;
+  origemTexto: string;
+  origemLat?: number | string | null;
+  origemLng?: number | string | null;
+  destinoTexto: string;
+  qtdPassageiros?: number | null;
+  quando: string;
+  preco?: number | null;
+  formaPagamento?: string | null;
+  distanciaKm?: number | string | null;
+  tempoMin?: number | string | null;
+  linkAceitarRecusar: string;
+}
+
+/**
+ * Mensagem única de oferta ao motorista (formato aprovado pelo Robson em
+ * 2026-12-14): cliente, embarque com mapa, destino, passageiros/horário,
+ * valor/pagamento, distância/tempo e link Aceitar/Recusar com prazo de
+ * 1 minuto para passar ao próximo motorista.
+ */
+export function montarMensagemOfertaMotorista(input: OfertaMotoristaInput): string {
+  const pagamento = input.formaPagamento === "pix"
+    ? "Pix"
+    : input.formaPagamento === "dinheiro"
+    ? "Dinheiro"
+    : "a confirmar";
+  const distancia = input.distanciaKm == null || input.distanciaKm === ""
+    ? "—"
+    : String(input.distanciaKm).replace(".", ",");
+  const tempo = input.tempoMin == null || input.tempoMin === "" ? "—" : String(input.tempoMin);
+  return [
+    `🚗 *Nova corrida — Sennx Mobilidade*`,
+    ``,
+    `👤 Cliente: ${input.clienteNome?.trim() || "—"} • ${input.clienteTelefone?.trim() || "—"}`,
+    `📍 Pegar: ${input.origemTexto}`,
+    `🗺️ Mapa: ${linkMapaOrigem(input.origemTexto, input.origemLat, input.origemLng)}`,
+    `🏁 Levar: ${input.destinoTexto}`,
+    `👥 Passageiros: ${input.qtdPassageiros ?? 1} · 🕐 ${input.quando}`,
+    `💰 Valor: R$ ${formatBRL(input.preco)} · ${pagamento}`,
+    `⏱️ Distância/tempo estimado: ${distancia} km · ~${tempo} min`,
+    ``,
+    `✅ *Aceitar* ou ❌ *Recusar* pelo link:`,
+    input.linkAceitarRecusar,
+    ``,
+    `⏳ Responda em até 1 minuto — sem resposta, a corrida passa para o próximo motorista.`,
+  ].join("\n");
+}
+
+export interface MotoristaConfirmadoInput {
+  motoristaNome?: string | null;
+  carroModelo?: string | null;
+  carroCor?: string | null;
+  carroPlaca?: string | null;
+  origemTexto: string;
+  destinoTexto: string;
+  preco?: number | null;
+  formaPagamento?: string | null;
+  linkAoVivo?: string | null;
+}
+
+/** Retorno ao cliente no aceite: motorista, carro/placa e link ao vivo. */
+export function montarMensagemMotoristaConfirmado(input: MotoristaConfirmadoInput): string {
+  const carro = [input.carroModelo, input.carroCor].filter(Boolean).join(" ");
+  const pagamento = input.formaPagamento === "pix"
+    ? " · Pix"
+    : input.formaPagamento === "dinheiro"
+    ? " · Dinheiro"
+    : "";
+  const linhas = [
+    `✅ *Motorista confirmado!*`,
+    `👤 ${input.motoristaNome?.trim() || "Motorista"}` +
+      (carro || input.carroPlaca
+        ? ` — ${carro}${input.carroPlaca ? `, placa ${input.carroPlaca}` : ""}`
+        : ""),
+    `📍 ${input.origemTexto} → 🏁 ${input.destinoTexto}`,
+    `💰 R$ ${formatBRL(input.preco)}${pagamento} — pagamento no final da corrida`,
+  ];
+  if (input.linkAoVivo) linhas.push(`🗺️ Acompanhe ao vivo: ${input.linkAoVivo}`);
+  return linhas.join("\n");
+}
+
 /** Enfileira uma mensagem de WhatsApp em mob_fila_envio (nunca envia direto). */
 export async function enqueueMessage(
   supabase: any,
@@ -394,6 +494,34 @@ export async function sendViaEvolution(
     // resposta não-JSON: segue sem id
   }
   return data?.key?.id || data?.messageId || data?.id;
+}
+
+export interface BotaoWhatsapp { id: string; texto: string }
+
+/** Enfileira mensagem com botões selecionáveis (tipo 'botoes', corpo JSON). */
+export async function enqueueButtons(supabase:any, telefone:string, texto:string, botoes:BotaoWhatsapp[], opts:{corrida_id?:string|null}={}):Promise<string|null>{
+  return enqueueMessage(supabase, telefone, JSON.stringify({texto,botoes}), {tipo:"botoes", corrida_id:opts.corrida_id??null});
+}
+
+/** Botões via Evolution sendButtons; lança erro se servidor não suportar (sender faz fallback texto). */
+export async function sendButtonsViaEvolution(telefone:string, texto:string, botoes:BotaoWhatsapp[], instancia:string):Promise<string|undefined>{
+  const baseUrl=(Deno.env.get("EVOLUTION_API_URL")??"").replace(/\/$/,"");
+  const apiKey=Deno.env.get("EVOLUTION_API_KEY");
+  if(!baseUrl||!apiKey||!instancia) throw new Error("Evolution não configurada");
+  const digits=String(telefone).replace(/\D/g,"");
+  const number=digits.startsWith("55")?digits:`55${digits}`;
+  const res=await fetch(`${baseUrl}/message/sendButtons/${instancia}`,{method:"POST",headers:{"Content-Type":"application/json",apikey:apiKey},
+    body:JSON.stringify({number,title:"Sennx Mobilidade",description:texto,footer:"Toque em uma opção ou responda digitando",buttons:botoes.slice(0,3).map(b=>({type:"reply",displayText:b.texto,id:b.id}))})});
+  const t=await res.text();
+  if(!res.ok) throw new Error(`Evolution sendButtons (${res.status}): ${t.substring(0,200)}`);
+  try{const d=JSON.parse(t);return d?.key?.id||d?.messageId||d?.id;}catch{return undefined;}
+}
+
+/** Distância haversine em metros. */
+export function distanciaMetros(lat1:number,lng1:number,lat2:number,lng2:number):number{
+  const R=6371000,dLat=(lat2-lat1)*Math.PI/180,dLng=(lng2-lng1)*Math.PI/180;
+  const a=Math.sin(dLat/2)**2+Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLng/2)**2;
+  return 2*R*Math.asin(Math.sqrt(a));
 }
 
 /** URL base das edge functions do próprio projeto (chamadas internas). */

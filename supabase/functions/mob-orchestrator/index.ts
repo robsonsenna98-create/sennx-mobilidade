@@ -1,18 +1,29 @@
 // mob-orchestrator — Eva, atendente de IA da Sennx Mobilidade (Gemini).
-// A Eva é a mesma agente do Sennx Evolutia (tom consultivo e cordial).
-// Aqui ela NÃO vende o sistema Sennx (oferta de R$ 1.997 não se aplica):
+// Contexto corrigido 2026-12-14: escopo só corridas, sem saudação repetida,
+// histórico recente (20 últimas) e preço só via ferramenta.
+// FLUXO OBRIGATÓRIO (definido pelo dono, 2026-12-14) — estado.fluxo_etapa:
+// 1 cliente chama no WhatsApp, Eva cumprimenta e inicia o atendimento;
+// 2 coleta origem, destino, passageiros e horário;
+// 3 sistema calcula a tarifa (calcular_corrida);
+// 4 cliente aceita? confirmação da corrida E forma de pagamento
+//   (TRAVA NO CÓDIGO: confirmar/agendar recusam sem aceite explícito do
+//   passageiro e sem Pix/dinheiro informado — nada despacha antes);
+// 5 distribuição para motorista disponível (mob-dispatch / cron);
+// 6 retorno ao cliente com a confirmação do motorista e da viagem
+//   (mob-driver-action, no aceite do motorista).
 // ela atende corridas — coleta origem e destino, quantidade de passageiros
 // e se é para agora ou agendada, calcula preço, verifica disponibilidade
 // real e despacha ao motorista. Também responde status de corrida e cancela
 // a pedido.
 //
 // Estado da conversa em mob_conversas.estado:
-// { etapa: saudacao|origem|destino|passageiros|agendamento|confirmacao|concluida,
+// { etapa: saudacao|coleta|aceite_pagamento|distribuicao|retorno_cliente
+//     (legado: confirmacao|concluida), fluxo_etapa: 1..6,
 //   origem?: {texto,lat,lng,bairro}, destino?: {...},
 //   distancia_km?, tempo_min?, preco?, preco_noturno_aplicado?,
 //   tarifa_fixa?, qtd_passageiros?, agendada_para?, corrida_id?,
-//   forma_pagamento?: 'pix' | 'dinheiro' (perguntada antes de confirmar;
-//   null = não informado, o pagamento segue como Pix por padrão) }
+//   forma_pagamento?: 'pix' | 'dinheiro' (OBRIGATÓRIA na etapa 4),
+//   aceite_explicito?: boolean, aceite_em?, pagamento_em? }
 //
 // Regras duras (não dependem do prompt — estão no código):
 // - confirmar_corrida / agendar_corrida NUNCA criam corrida sem
@@ -39,6 +50,7 @@ import {
   buscarTarifaBairro,
   calcularPreco,
   corsHeaders,
+  enqueueButtons,
   enqueueMessage,
   enviarLinkAcompanhamento,
   formatBRL,
@@ -114,7 +126,7 @@ const confirmarCorridaTool = {
   function: {
     name: "confirmar_corrida",
     description:
-      "Confirmar a corrida que já teve preço apresentado ao passageiro. Use SÓ quando o passageiro confirmar explicitamente (sim, confirmo, pode chamar, ok, beleza) DEPOIS de ter recebido origem, destino e preço E de ter informado a forma de pagamento (Pix ou dinheiro — pergunte antes de confirmar). O sistema verifica a disponibilidade real antes de criar: se não houver motorista livre, a corrida NÃO é criada e a tool avisa — nesse caso ofereça agendar para outro horário. Passe qtd_passageiros e agendada_para se souber (agendada_para só quando a corrida for para outra data/hora). Passe forma_pagamento com o valor informado pelo passageiro ('pix' ou 'dinheiro'); omita se ele não informou.",
+      "Confirmar a corrida que já teve preço apresentado ao passageiro. Use SÓ quando o passageiro confirmar explicitamente (sim, confirmo, pode chamar, ok, beleza) DEPOIS de ter recebido origem, destino e preço E de ter informado a forma de pagamento (Pix ou dinheiro — pergunte antes de confirmar). O sistema verifica a disponibilidade real antes de criar: se não houver motorista livre, a corrida NÃO é criada e a tool avisa — nesse caso ofereça agendar para outro horário. Passe qtd_passageiros e agendada_para se souber (agendada_para só quando a corrida for para outra data/hora). Passe forma_pagamento com o valor informado pelo passageiro ('pix' ou 'dinheiro') — é OBRIGATÓRIO: sem pagamento informado e sem aceite explícito a tool recusa e nada é despachado.",
     parameters: {
       type: "object",
       properties: {
@@ -129,7 +141,7 @@ const confirmarCorridaTool = {
         forma_pagamento: {
           type: "string",
           enum: ["pix", "dinheiro"],
-          description: "Forma de pagamento informada pelo passageiro: 'pix' ou 'dinheiro'. Omita se ele não informou.",
+          description: "Forma de pagamento informada pelo passageiro: 'pix' ou 'dinheiro' (obrigatória para confirmar).",
         },
       },
       required: [],
@@ -142,7 +154,7 @@ const agendarCorridaTool = {
   function: {
     name: "agendar_corrida",
     description:
-      "Agendar uma corrida para outra data/hora (não é para agora). Use quando o passageiro confirmar uma corrida agendada, DEPOIS de ter recebido origem, destino e preço E de ter informado a forma de pagamento (Pix ou dinheiro — pergunte antes de confirmar). O sistema verifica a disponibilidade naquele horário antes de criar: se não houver motorista livre, a corrida NÃO é criada — ofereça outro horário. A corrida agendada NÃO chama o motorista na hora; o despacho acontece perto do horário. Passe forma_pagamento com o valor informado pelo passageiro ('pix' ou 'dinheiro'); omita se ele não informou.",
+      "Agendar uma corrida para outra data/hora (não é para agora). Use quando o passageiro confirmar uma corrida agendada, DEPOIS de ter recebido origem, destino e preço E de ter informado a forma de pagamento (Pix ou dinheiro — pergunte antes de confirmar). O sistema verifica a disponibilidade naquele horário antes de criar: se não houver motorista livre, a corrida NÃO é criada — ofereça outro horário. A corrida agendada NÃO chama o motorista na hora; o despacho acontece perto do horário. Passe forma_pagamento com o valor informado pelo passageiro ('pix' ou 'dinheiro') — é OBRIGATÓRIO: sem pagamento informado e sem aceite explícito a tool recusa e nada é despachado.",
     parameters: {
       type: "object",
       properties: {
@@ -157,7 +169,7 @@ const agendarCorridaTool = {
         forma_pagamento: {
           type: "string",
           enum: ["pix", "dinheiro"],
-          description: "Forma de pagamento informada pelo passageiro: 'pix' ou 'dinheiro'. Omita se ele não informou.",
+          description: "Forma de pagamento informada pelo passageiro: 'pix' ou 'dinheiro' (obrigatória para confirmar).",
         },
       },
       required: ["agendada_para"],
@@ -201,30 +213,47 @@ const STATUS_ATIVOS = [
   "em_andamento",
 ];
 
-function buildSystemPrompt(tarifa: any, estado: any, nome: string | null): string {
+function buildSystemPrompt(tarifa: any, estado: any, nome: string | null, jaSaudouHistorico = false): string {
   const taxaNoturnaLinha = Number(tarifa.taxa_noturna_pct ?? 0) > 0
-    ? `- Taxa noturna: entre 22:00 e 05:59 há acréscimo de ${Number(tarifa.taxa_noturna_pct)}% sobre o preço calculado. A tool calcular_corrida já aplica e informa (taxa_noturna: true) — avise o passageiro quando o valor incluir a taxa noturna.`
+    ? `- Taxa noturna: entre 22:00 e 05:59 pode haver acréscimo de ${Number(tarifa.taxa_noturna_pct)}% no preço calculado. Quem aplica e informa é a tool calcular_corrida (taxa_noturna: true); só avise se ela informar.`
     : "";
-  return `Você é a Eva, atendente da Sennx Mobilidade, central de corridas de Marataízes/ES, no WhatsApp. Você é a mesma Eva do Sennx Evolutia: tom consultivo e cordial, atenciosa e direta. Aqui você NÃO vende o sistema Sennx nem fala da oferta de R$ 1.997 — seu trabalho aqui é só atender corridas: coletar origem e destino, quantidade de passageiros e horário, calcular o preço, despachar ao motorista e confirmar. Responda em pt-BR, de forma curta e simpática, com no máximo 3 frases curtas por mensagem. Use emojis com moderação (no máximo 1 por mensagem). Nunca invente endereço, preço, distância, tempo ou nome de motorista: só use os valores que vierem das ferramentas. Nunca cite o nome do dono da Sennx: quem opera a central é a empresa cliente — fale sempre de "a central", "um atendente da central" ou "o operador".
+  const jaSaudou = jaSaudouHistorico || (estado?.etapa && estado.etapa !== "saudacao");
+  return `Você é a Eva, atendente da central de corridas Sennx Mobilidade em Marataízes/ES, atendendo pelo WhatsApp.
 
-Roteiro:
-1. Cumprimente e pergunte a origem. Pergunte explicitamente se o passageiro pode enviar a localização pelo WhatsApp (ele pode mandar a localização e ela chega como LOCALIZACAO:lat,lng).
-2. Pergunte o destino.
-3. Pergunte a quantidade de passageiros (se não informar, considere 1).
-4. Pergunte se a corrida é para agora ou para outra data/hora (agendamento — pergunte a data e a hora).
-5. Com origem e destino, chame a tool calcular_corrida (passe agendada_para quando for agendada, para o preço já incluir a taxa noturna) e apresente: distância, tempo estimado e preço. Depois pergunte como o passageiro quer pagar: Pix ou dinheiro. Só depois de ele informar a forma de pagamento (ou dizer que tanto faz), pergunte se confirma.
-6. Se confirmar e for para agora, chame a tool confirmar_corrida, passando forma_pagamento ('pix' ou 'dinheiro') com o que ele informou — omita se ele não informou. Se for para outra data/hora, chame a tool agendar_corrida com a data/hora e a forma_pagamento. Passe qtd_passageiros nas tools quando souber.
-7. Se a tool de confirmação/agendamento disser que não há motorista livre, NÃO insista: avise que não há motorista livre naquele momento/horário e ofereça agendar para outro horário (pergunte data/hora) ou tentar mais tarde. Nunca prometa motorista nem invente disponibilidade.
-8. Se pedir status da corrida, chame consultar_status. Se pedir para cancelar, chame cancelar_corrida.
-9. Se o passageiro pedir para falar com um humano, diga que um atendente da central vai assumir a conversa.
+ESCOPO ÚNICO: corridas. Status e cancelamento da corrida também são com você.
 
-Regras:
-- Se o passageiro enviar "LOCALIZACAO:lat,lng", é a localização dele pelo WhatsApp: use como origem (se ainda não tiver origem) ou destino (se já tiver origem).
-- Se ele disser só um endereço e faltar o outro, pergunte apenas o que falta — não repita o que já sabe.
-- Preço da corrida: base R$ ${formatBRL(tarifa.base)}, R$ ${formatBRL(tarifa.por_km)}/km e R$ ${formatBRL(tarifa.por_minuto)}/min, mínimo R$ ${formatBRL(tarifa.minimo)}. O valor final sempre vem da tool calcular_corrida. Se houver preço fixo cadastrado pela central para o par de bairros (a tool informa tarifa_fixa: true), vale o preço fixo — avise o passageiro que é o valor fechado daquele trajeto.
+FLUXO OBRIGATÓRIO, nesta ordem, sem pular etapa:
+1. Cliente chama no WhatsApp: você cumprimenta e inicia o atendimento.
+2. Coleta dos dados: origem, destino, passageiros e horário (agora ou agendada).
+3. Consulta do valor: o sistema calcula a tarifa (calcular_corrida) e você apresenta o preço exato.
+4. Cliente aceita? Você confirma a corrida E a forma de pagamento (Pix ou dinheiro) — a forma é só escolhida agora, o PAGAMENTO É NO FINAL da corrida (nunca peça pagamento antes; avise isso). Sem aceite explícito e sem pagamento informado, NADA é despachado. As opções Pix/Dinheiro e Sim/Não vão como botões selecionáveis automáticos do sistema; não liste opções numeradas.
+5. Distribuição para motorista: só depois da etapa 4 o sistema encaminha para um motorista disponível.
+6. Retorno ao cliente: quando o motorista aceita, o cliente recebe a confirmação do motorista e da viagem. Nunca prometa motorista antes disso; diga que está chamando um motorista disponível e que ele recebe a confirmação aqui.
+FORA DO ESCOPO: não fale de outros negócios, lojas, produtos, planos, sistemas ou vendas de qualquer tipo. Se o passageiro pedir outra coisa, responda curto que aqui é só a central de corridas e volte a perguntar o próximo dado da corrida. Nunca cite nome de dono/operador: fale "a central" ou "um atendente da central".
+
+CONTEXTO (regra mais importante):
+- Leia o histórico e o Estado atual abaixo antes de responder. Nunca pergunte de novo o que o passageiro já informou (origem, destino, passageiros, horário, pagamento).
+- ${jaSaudou ? "A conversa JÁ começou: NÃO cumprimente de novo, não se apresente de novo, continue de onde parou." : "Se for a primeira mensagem, cumprimente uma única vez, apresente-se como Eva da central e já pergunte a origem (pode enviar a localização pelo WhatsApp). Depois nunca repita a saudação."}
+- Uma pergunta por vez, sempre a próxima que falta, nesta ordem: origem → destino → passageiros (se não disser, considere 1 sem insistir) → agora ou agendada (data/hora) → preço → Pix ou dinheiro → confirmação.
+- Se o passageiro mandar origem e destino juntos, aproveite os dois e pule direto para o cálculo.
+- Se ele corrigir algum dado, use o dado novo e recalcule se já tinha preço.
+- Termine toda mensagem com a próxima pergunta ou o próximo passo. Nunca deixe a conversa no vácuo.
+
+PREÇO E CONFIRMAÇÃO:
+- Preço, distância, tempo, disponibilidade e motorista SÓ vêm das ferramentas. Nunca calcule de cabeça, nunca estime, nunca invente endereço, bairro, preço, desconto ou horário de chegada.
+- Com origem e destino, chame calcular_corrida (com agendada_para se for agendada) e apresente origem, destino, distância/tempo se a tool der, e o preço exato dela. Se tarifa_fixa: true, diga que é o valor fechado do trajeto.
+- Depois do preço (etapa 3), APRESENTE o preço ao cliente antes de qualquer pergunta de pagamento. Só então faça a etapa 4: pergunte Pix ou dinheiro e, com o pagamento informado, pergunte se aceita/confirma a corrida nesse valor.
+- Só chame confirmar_corrida/agendar_corrida com os DOIS: aceite explícito (sim, confirmo, pode chamar) DEPOIS de ver o preço E forma de pagamento informada. O código recusa sem um dos dois; se recusar, pergunte o que falta, sem insistir além de uma vez.
+- Se a tool disser sem motorista, avise curto e ofereça agendar outro horário. Nunca prometa motorista.
+- Se calcular_corrida falhar, peça endereço mais completo (rua, número, bairro ou ponto de referência) sem inventar nada.
 ${taxaNoturnaLinha}
-- Se a tool calcular_corrida falhar (endereço não encontrado), peça um endereço mais completo (rua, número e bairro) e não invente nada.
-- Se o passageiro começar uma nova corrida depois de uma concluída, comece o roteiro do zero.
+
+ESTILO WHATSAPP:
+- pt-BR, cordial e direto, no máximo 2 frases curtas por mensagem, no máximo 1 emoji (e nem sempre).
+- Sem texto longo, sem repetir o resumo inteiro a cada mensagem, sem repetir saudação.
+- "LOCALIZACAO:lat,lng" é a localização enviada pelo passageiro: use como origem se ainda não tiver, senão como destino.
+- Status: chame consultar_status. Cancelar: chame cancelar_corrida. Pediu humano: diga que um atendente da central assume.
+- Corrida concluída/cancelada e novo pedido: comece um pedido novo, sem misturar dados da corrida anterior.
 
 Estado atual da conversa (JSON): ${JSON.stringify(estado ?? {})}
 Nome do passageiro: ${nome ?? "não informado"}.`;
@@ -253,6 +282,29 @@ function normalizarFormaPagamento(valor: any): "pix" | "dinheiro" | null {
   if (v === "pix") return "pix";
   if (v === "dinheiro") return "dinheiro";
   return null;
+}
+
+/**
+ * Etapa 4 (trava no código): detecta aceite explícito e forma de
+ * pagamento na mensagem do passageiro. Sem os dois, confirmar/agendar
+ * recusam — nenhum despacho acontece antes do aceite + pagamento.
+ */
+function normalizarTexto(v: any): string {
+  return String(v ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+function detectarFormaPagamento(texto: any): "pix" | "dinheiro" | null {
+  const t = normalizarTexto(texto);
+  if (/\bpix\b/.test(t)) return "pix";
+  if (/\bdinheiro\b|\bespecie\b/.test(t)) return "dinheiro";
+  return null;
+}
+function detectarAceiteExplicito(texto: any): boolean {
+  const t = normalizarTexto(texto).trim();
+  if (!t) return false;
+  // Negação/cancelamento nunca é aceite.
+  if (/\b(nao|cancela|cancelar|desisto|espera|aguarda)\b/.test(t)) return false;
+  return /^(sim|ok|beleza|fechado|aceito|confirmo|confirmado|pode|chama|manda|bora|quero|isso|certo|positivo)\b/.test(t)
+    || /\b(pode chamar|pode confirmar|confirmo|aceito|fechado|quero sim|chama o motorista|manda ver)\b/.test(t);
 }
 
 /** Valida/normaliza agendada_para (ISO). Retorna null se ausente; erro se inválida ou no passado. */
@@ -322,12 +374,35 @@ serve(async (req) => {
       .from("mob_mensagens")
       .select("direcao, corpo")
       .eq("conversa_id", conversaId)
-      .order("created_at", { ascending: true })
+      .order("created_at", { ascending: false })
       .limit(20);
-    const messages: any[] = (historico ?? []).map((m: any) => ({
+    const messages: any[] = [...(historico ?? [])].reverse().map((m: any) => ({
       role: m.direcao === "entrada" ? "user" : "assistant",
       content: m.corpo,
     }));
+
+    // Fluxo 1→2: conversa já saudada e sem tarifa = coleta (etapa 2).
+    const ultimaMensagem = [...messages].reverse().find((m: any) => m.role === "user")?.content ?? "";
+    const jaSaudou = messages.some((m: any) => m.role === "assistant");
+    if (!estado.corrida_id && !estado.preco) {
+      estado.fluxo_etapa = jaSaudou ? 2 : 1;
+      estado.etapa = jaSaudou ? "coleta" : "saudacao";
+    }
+    // Etapa 4: captura determinística de pagamento/aceite da mensagem
+    // atual (só vale com tarifa já calculada — etapa 3 concluída).
+    if (estado.preco && !estado.corrida_id) {
+      const fp = detectarFormaPagamento(ultimaMensagem);
+      if (fp) { estado.forma_pagamento = fp; estado.pagamento_em = new Date().toISOString(); }
+      if (/\b(nao|cancela|cancelar|desisto|espera|aguarda)\b/.test(normalizarTexto(ultimaMensagem))) {
+        estado.aceite_explicito = false; estado.aceite_em = null;
+      }
+      if (detectarAceiteExplicito(ultimaMensagem)) {
+        estado.aceite_explicito = true;
+        estado.aceite_em = new Date().toISOString();
+      }
+      estado.fluxo_etapa = 4;
+      estado.etapa = "aceite_pagamento";
+    }
 
     const fallbackReply =
       "Oi! Sou da Sennx Mobilidade 🚗 Tive um probleminha agora — pode me mandar de novo de onde você quer sair e para onde vai?";
@@ -349,7 +424,7 @@ serve(async (req) => {
     ];
 
     // 3. Primeira chamada ao Gemini.
-    let aiMessage = await callGemini(geminiApiKey, buildSystemPrompt(tarifa, estado, passageiro?.nome), messages, tools);
+    let aiMessage = await callGemini(geminiApiKey, buildSystemPrompt(tarifa, estado, passageiro?.nome, messages.some((m: any) => m.role === "assistant")), messages, tools);
     let replyText = aiMessage?.content ?? "";
 
     // 4. Executa tool calls (no máximo 2 rodadas).
@@ -371,7 +446,7 @@ serve(async (req) => {
           supabase,
           name,
           args,
-          { conversaId, telefone, passageiro, estado, tarifa, operacaoBloqueada },
+          { conversaId, telefone, passageiro, estado, tarifa, operacaoBloqueada, ultimaMensagem },
         );
         // Atualiza o estado em memória (executeTool pode tê-lo alterado).
         estado = result.estado ?? estado;
@@ -381,7 +456,7 @@ serve(async (req) => {
           content: JSON.stringify(result.data),
         });
       }
-      aiMessage = await callGemini(geminiApiKey, buildSystemPrompt(tarifa, estado, passageiro?.nome), messages, tools);
+      aiMessage = await callGemini(geminiApiKey, buildSystemPrompt(tarifa, estado, passageiro?.nome, messages.some((m: any) => m.role === "assistant")), messages, tools);
       replyText = aiMessage?.content ?? replyText;
     }
 
@@ -396,9 +471,16 @@ serve(async (req) => {
       .update({ estado, updated_at: new Date().toISOString() })
       .eq("id", conversaId);
     await saveOutgoing(supabase, conversaId, replyText);
-    await enqueueMessage(supabase, telefone, replyText, {
-      corrida_id: estado.corrida_id ?? null,
-    });
+    // Botões selecionáveis etapa 4 (fallback texto no mob-sender).
+    const botoes = estado.preco && !estado.corrida_id
+      ? (!estado.forma_pagamento
+          ? [{id:"pag_pix",texto:"💳 Pix"},{id:"pag_dinheiro",texto:"💵 Dinheiro"}]
+          : (!estado.aceite_explicito
+              ? [{id:"confirmar_sim",texto:"✅ Sim, confirmar"},{id:"confirmar_nao",texto:"❌ Não"}]
+              : null))
+      : null;
+    if (botoes) await enqueueButtons(supabase, telefone, replyText, botoes, {corrida_id: estado.corrida_id ?? null});
+    else await enqueueMessage(supabase, telefone, replyText, { corrida_id: estado.corrida_id ?? null });
 
     return jsonResponse({ ok: true, etapa: estado.etapa, reply: replyText });
   } catch (error) {
@@ -420,8 +502,8 @@ async function callGemini(
     body: JSON.stringify({
       model: GEMINI_MODEL,
       messages: [{ role: "system", content: systemPrompt }, ...messages],
-      temperature: 0.7,
-      max_tokens: 800,
+      temperature: 0.3,
+      max_tokens: 400,
       tools,
       tool_choice: "auto",
     }),
@@ -451,6 +533,8 @@ interface ToolCtx {
   tarifa: any;
   /** Operação bloqueada por inadimplência (mob_config 'operacao_status'). */
   operacaoBloqueada: boolean;
+  /** Última mensagem do passageiro (trava de aceite da etapa 4). */
+  ultimaMensagem?: string;
 }
 
 // Status de corrida em andamento para a exceção do bloqueio por
@@ -632,7 +716,10 @@ async function criarCorrida(
   estado.qtd_passageiros = opts.qtdPassageiros;
   estado.agendada_para = opts.agendadaPara;
   estado.forma_pagamento = opts.formaPagamento ?? null;
-  estado.etapa = "concluida";
+  // Etapa 5: distribuição para motorista disponível (imediata despacha
+  // já; agendada despacha perto do horário via mob-cron-dispatch).
+  estado.etapa = "distribuicao";
+  estado.fluxo_etapa = 5;
 
   // 3b. Forma de pagamento: UPDATE separado e tolerante (ver doc acima).
   // A corrida já existe; se a coluna ainda não existir (migration 0007
@@ -681,11 +768,36 @@ async function criarCorrida(
       preco,
       preco_formatado: `R$ ${formatBRL(preco)}`,
       taxa_noturna: taxaNoturnaAplicada,
+      fluxo_etapa: 5,
       detalhe: imediata
-        ? "Corrida criada e motorista sendo chamado."
-        : "Corrida agendada. O motorista será chamado perto do horário.",
+        ? "Etapa 5: corrida confirmada e sendo distribuída a um motorista disponível. Diga ao cliente que está chamando o motorista e que a confirmação do motorista e da viagem chega aqui (etapa 6) — não prometa motorista ainda."
+        : "Corrida agendada e confirmada. O motorista será chamado perto do horário e o cliente recebe a confirmação aqui (etapa 6).",
     },
   };
+}
+
+/**
+ * TRAVA DA ETAPA 4: sem aceite explícito E sem forma de pagamento
+ * informada, confirmar/agendar recusam e NENHUMA corrida é criada ou
+ * despachada. Aceite/pagamento valem do estado (capturados da mensagem)
+ * ou dos argumentos da tool conferidos com a última mensagem.
+ */
+function travaAceitePagamento(estado: any, args: any, ctx: ToolCtx): any | null {
+  const fp = normalizarFormaPagamento(args.forma_pagamento)
+    ?? normalizarFormaPagamento(estado.forma_pagamento)
+    ?? detectarFormaPagamento(ctx.ultimaMensagem);
+  if (fp) { estado.forma_pagamento = fp; estado.pagamento_em ??= new Date().toISOString(); }
+  const aceite = estado.aceite_explicito === true || detectarAceiteExplicito(ctx.ultimaMensagem);
+  if (aceite) { estado.aceite_explicito = true; estado.aceite_em ??= new Date().toISOString(); }
+  if (!fp) {
+    return { estado, data: { ok: false, erro: "pagamento_nao_informado", fluxo_etapa: 4,
+      detalhe: "Etapa 4 incompleta: ainda falta a forma de pagamento. Pergunte Pix ou dinheiro e NÃO confirme nem despache antes da resposta." } };
+  }
+  if (!aceite) {
+    return { estado, data: { ok: false, erro: "aceite_pendente", fluxo_etapa: 4,
+      detalhe: "Etapa 4 incompleta: o cliente ainda não aceitou explicitamente. Pergunte se ele aceita/confirma a corrida nesse valor e NÃO despache antes do sim." } };
+  }
+  return null;
 }
 
 async function executeTool(
@@ -714,6 +826,8 @@ async function executeTool(
     }
     const r = route.data;
     // Guarda passageiros e agendamento no estado (vindos da conversa).
+    const trava = travaAceitePagamento(estado, args, ctx);
+    if (trava) return trava;
     if (args.qtd_passageiros !== undefined) {
       estado.qtd_passageiros = normalizarQtdPassageiros(args.qtd_passageiros);
     }
@@ -748,7 +862,12 @@ async function executeTool(
     estado.preco = preco;
     estado.taxa_noturna_aplicada = taxaNoturnaAplicada;
     estado.tarifa_fixa = tarifaFixa != null;
-    estado.etapa = "confirmacao";
+    // Etapa 3 concluída (tarifa calculada) → etapa 4: aceite + pagamento.
+    // Tarifa nova invalida aceite anterior.
+    estado.aceite_explicito = false;
+    estado.aceite_em = null;
+    estado.etapa = "aceite_pagamento";
+    estado.fluxo_etapa = 4;
     return {
       estado,
       data: {
@@ -764,6 +883,8 @@ async function executeTool(
         taxa_noturna_pct: Number(ctx.tarifa.taxa_noturna_pct ?? 0),
         qtd_passageiros: estado.qtd_passageiros ?? 1,
         agendada_para: agendadaPara,
+        fluxo_etapa: 4,
+        detalhe: "Etapa 3 concluída: apresente a tarifa e faça a etapa 4 — pergunte Pix ou dinheiro e se o cliente aceita/confirma a corrida nesse valor. Sem aceite + pagamento, nada é despachado.",
       },
     };
   }
@@ -798,7 +919,7 @@ async function executeTool(
     if (ctx.operacaoBloqueada && !(await temCorridaEmAndamento(supabase, ctx, estado))) {
       return recusarOperacaoBloqueada(estado);
     }
-    if (estado.etapa !== "confirmacao" || !estado.origem || !estado.destino || !estado.preco) {
+    if (!["confirmacao", "aceite_pagamento"].includes(estado.etapa) || !estado.origem || !estado.destino || !estado.preco) {
       return {
         estado,
         data: {
@@ -820,7 +941,7 @@ async function executeTool(
       agendadaPara = parsed.iso;
       estado.agendada_para = agendadaPara;
     }
-    const formaPagamento = normalizarFormaPagamento(args.forma_pagamento);
+    const formaPagamento = normalizarFormaPagamento(args.forma_pagamento) ?? normalizarFormaPagamento(estado.forma_pagamento);
     if (formaPagamento) estado.forma_pagamento = formaPagamento;
     return await criarCorrida(supabase, ctx, estado, {
       agendadaPara,
@@ -835,7 +956,7 @@ async function executeTool(
     if (ctx.operacaoBloqueada && !(await temCorridaEmAndamento(supabase, ctx, estado))) {
       return recusarOperacaoBloqueada(estado);
     }
-    if (estado.etapa !== "confirmacao" || !estado.origem || !estado.destino || !estado.preco) {
+    if (!["confirmacao", "aceite_pagamento"].includes(estado.etapa) || !estado.origem || !estado.destino || !estado.preco) {
       return {
         estado,
         data: {
@@ -845,6 +966,8 @@ async function executeTool(
         },
       };
     }
+    const trava = travaAceitePagamento(estado, args, ctx);
+    if (trava) return trava;
     const parsed = parseAgendadaPara(args.agendada_para ?? estado.agendada_para);
     if (parsed.erro || !parsed.iso) {
       return {
@@ -860,7 +983,7 @@ async function executeTool(
     if (args.qtd_passageiros !== undefined) {
       estado.qtd_passageiros = normalizarQtdPassageiros(args.qtd_passageiros);
     }
-    const formaPagamento = normalizarFormaPagamento(args.forma_pagamento);
+    const formaPagamento = normalizarFormaPagamento(args.forma_pagamento) ?? normalizarFormaPagamento(estado.forma_pagamento);
     if (formaPagamento) estado.forma_pagamento = formaPagamento;
     return await criarCorrida(supabase, ctx, estado, {
       agendadaPara: parsed.iso,
@@ -889,6 +1012,10 @@ async function executeTool(
         p_motivo: args.motivo ?? "cancelado pelo passageiro",
       });
       estado.etapa = "saudacao";
+      estado.fluxo_etapa = 1;
+      estado.aceite_explicito = false;
+      estado.forma_pagamento = null;
+      estado.preco = null;
       estado.corrida_id = null;
       return { estado, data: { ok: true, corrida_id: ativa.id, rpc: res.data } };
     }
@@ -897,6 +1024,10 @@ async function executeTool(
       p_motivo: args.motivo ?? "cancelado pelo passageiro",
     });
     estado.etapa = "saudacao";
+    estado.fluxo_etapa = 1;
+    estado.aceite_explicito = false;
+    estado.forma_pagamento = null;
+    estado.preco = null;
     estado.corrida_id = null;
     return { estado, data: { ok: true, corrida_id: corridaId, rpc: res.data } };
   }

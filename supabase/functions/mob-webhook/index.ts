@@ -45,6 +45,10 @@ interface MessageData {
       comment?: string;
     };
     imageMessage?: { caption?: string };
+    buttonsResponseMessage?: { selectedButtonId?: string; selectedDisplayText?: string };
+    templateButtonReplyMessage?: { selectedId?: string; selectedDisplayText?: string };
+    listResponseMessage?: { title?: string; singleSelectReply?: { selectedRowId?: string } };
+    interactiveResponseMessage?: { nativeFlowResponseMessage?: { paramsJson?: string } };
     audioMessage?: Record<string, unknown>;
   };
   messageType?: string;
@@ -54,6 +58,12 @@ interface MessageData {
 function extractContent(messageData: MessageData): string | null {
   const msg = messageData.message;
   if (!msg) return null;
+  const btnId=msg.buttonsResponseMessage?.selectedButtonId||msg.templateButtonReplyMessage?.selectedId||msg.listResponseMessage?.singleSelectReply?.selectedRowId;
+  const btnTxt=msg.buttonsResponseMessage?.selectedDisplayText||msg.templateButtonReplyMessage?.selectedDisplayText||msg.listResponseMessage?.title;
+  const mapaBtn:Record<string,string>={pag_pix:"Pix",pag_dinheiro:"Dinheiro",confirmar_sim:"Sim, confirmar",confirmar_nao:"Não"};
+  if(btnId&&mapaBtn[btnId]) return mapaBtn[btnId];
+  if(btnTxt) return btnTxt;
+  if(msg.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson){try{const pj=JSON.parse(msg.interactiveResponseMessage.nativeFlowResponseMessage.paramsJson);const id=pj.id||pj.selected_id;if(id&&mapaBtn[id])return mapaBtn[id];}catch{}}
   if (msg.conversation) return msg.conversation;
   if (msg.extendedTextMessage?.text) return msg.extendedTextMessage.text;
   if (msg.locationMessage) {
@@ -259,8 +269,12 @@ serve(async (req) => {
         conversa_id: conversa.id,
         telefone,
         texto: content,
-      }).then((r) => {
+      }).then(async (r) => {
         if (!r.ok) console.error("[mob-webhook] mob-orchestrator falhou:", r.status, r.data);
+        // Sem isto a resposta da Eva ficava presa em mob_fila_envio:
+        // nenhum cron invocava o mob-sender.
+        const s = await invokeFunction("mob-sender", {});
+        if (!s.ok) console.error("[mob-webhook] mob-sender falhou:", s.status, s.data);
       }).catch((err) =>
         console.error("[mob-webhook] Erro ao invocar mob-orchestrator:", err)
       ),

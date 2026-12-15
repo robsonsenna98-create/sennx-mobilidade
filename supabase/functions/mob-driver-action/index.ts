@@ -9,18 +9,24 @@
 //   mob_atualizar_status_corrida (migration 0004) validando o motorista
 //   da oferta; acao concluir chama mob_concluir_corrida validando o
 //   motorista da oferta.
+// ETAPA 6 do fluxo Eva: no aceite do motorista, retorno ao cliente com
+// a confirmação do motorista (nome/carro/placa) e da viagem
+// (origem/destino/valor/pagamento) + link de acompanhamento, e a
+// conversa passa a etapa retorno_cliente (fluxo_etapa 6).
 // POST {token, acao:"localizacao", lat, lng} — atualiza a posição GPS do
 //   motorista (throttle de 5s); lat/lng só são aceitos com token válido.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import {
   corsHeaders,
+  distanciaMetros,
   enqueueMessage,
-  enviarLinkAcompanhamento,
   formatBRL,
   getSupabaseClient,
+  invokeFunction,
   jsonResponse,
   linkAcompanhamento,
+  montarMensagemMotoristaConfirmado,
 } from "../_shared/mob.ts";
 import { montarPixCopiaECola } from "../_shared/pix.ts";
 
@@ -102,8 +108,17 @@ async function gerarCobrancaPix(
       precoCorrida = Number(corridaPg.preco);
     }
 
-    // Dinheiro: não gera cobrança.
-    if (formaPagamento === "dinheiro") return "nao_pix";
+    // Dinheiro: pagamento no final, direto ao motorista — avisa o cliente.
+    if (formaPagamento === "dinheiro") {
+      if (telefonePassageiro) {
+        const valor = Number(precoCorrida);
+        await enqueueMessage(supabase, telefonePassageiro,
+          `Corrida finalizada! 💵 Valor R$ ${formatBRL(Number.isFinite(valor)?valor:null)} em dinheiro — pague direto ao motorista. Obrigado!`,
+          { tipo: "texto", corrida_id: corridaId });
+        await invokeFunction("mob-sender", {}).catch(() => null);
+      }
+      return "nao_pix";
+    }
 
     // Chave Pix e recebedor cadastrados pela central (mob_config.pagamento
     // {pix_chave, pix_recebedor} — os campos são criados em Configurações
@@ -171,7 +186,7 @@ async function gerarCobrancaPix(
       const appUrl = (Deno.env.get("MOB_APP_URL") ?? "").replace(/\/$/, "");
       const link = appUrl ? `${appUrl}/acompanhar?id=${corridaId}` : null;
       const texto =
-        `Corrida finalizada! Valor R$ ${formatBRL(valor)}. Pague com Pix copiando o código abaixo` +
+        `Corrida finalizada! Valor R$ ${formatBRL(valor)} — pagamento agora, no final da corrida. Pague com Pix copiando o código abaixo` +
         (link ? ` ou pelo link com o QR: ${link}` : "") +
         `\n\n${copiaECola}`;
       await enqueueMessage(supabase, telefonePassageiro, texto, {
@@ -248,6 +263,7 @@ async function atualizarStatusCorrida(supabase: any, token: string, acao: string
           tipo: "texto",
           corrida_id: oferta.corrida.id,
         });
+        await invokeFunction("mob-sender", {}).catch(() => null);
       }
     } catch (err) {
       console.error(`[mob-driver-action] Erro ao alertar passageiro (${acao}):`, err);
@@ -331,6 +347,7 @@ serve(async (req) => {
       }
 
       if (acao === "aceitar" || acao === "recusar") {
+        const ofertaAntes = await buscarOferta(supabase, token);
         const { data, error } = await supabase.rpc("mob_responder_despacho", {
           p_token: token,
           p_acao: acao,
@@ -342,22 +359,77 @@ serve(async (req) => {
         if (!data?.ok) {
           return jsonResponse({ ok: false, erro: data?.erro ?? "acao_falhou", detalhe: data }, 400);
         }
-        // Aceite confirmado: envia ao passageiro o link de acompanhamento,
-        // SOMENTE se ainda não enviado (deduplicação por
-        // link_mapa_enviado_em, migration 0008 — ver enviarLinkAcompanhamento
-        // em _shared/mob.ts). Erros nunca quebram a resposta ao motorista.
+        // ETAPA 6 — retorno ao cliente: confirmação do motorista e da
+        // viagem + link de acompanhamento (deduplicado por
+        // link_mapa_enviado_em). Erros nunca quebram a resposta ao motorista.
         if (acao === "aceitar") {
           try {
-            const oferta = await buscarOferta(supabase, token);
-            if (oferta?.corrida?.id) {
-              await enviarLinkAcompanhamento(
-                supabase,
-                oferta.corrida.id,
-                oferta.passageiro?.telefone,
-              );
+            const oferta = ofertaAntes ?? await buscarOferta(supabase, token);
+            if (oferta?.corrida?.id && oferta.passageiro?.telefone) {
+              const { corrida, motorista } = oferta;
+              let formaPagamento: string | null = null;
+              const { data: corridaPg, error: erroPg } = await supabase
+                .from("mob_corridas").select("forma_pagamento")
+                .eq("id", corrida.id).maybeSingle();
+              if (!erroPg && corridaPg) formaPagamento = corridaPg.forma_pagamento ?? null;
+              const texto = montarMensagemMotoristaConfirmado({
+                motoristaNome: motorista?.nome ?? null,
+                carroModelo: motorista?.carro_modelo ?? null,
+                carroCor: motorista?.carro_cor ?? null,
+                carroPlaca: motorista?.carro_placa ?? null,
+                origemTexto: corrida.origem_texto,
+                destinoTexto: corrida.destino_texto,
+                preco: corrida.preco,
+                formaPagamento,
+                linkAoVivo: linkAcompanhamento(corrida.id),
+              });
+              await enqueueMessage(supabase, oferta.passageiro.telefone, texto, {
+                tipo: "texto", corrida_id: corrida.id,
+              });
+              // Link já foi inline: marca o dedupe (tolerante sem a coluna).
+              await supabase.from("mob_corridas")
+                .update({ link_mapa_enviado_em: new Date().toISOString() })
+                .eq("id", corrida.id).is("link_mapa_enviado_em", null);
+              const { data: conversas } = await supabase
+                .from("mob_conversas").select("id, estado")
+                .eq("estado->>corrida_id", corrida.id).limit(1);
+              const conversa = conversas?.[0];
+              if (conversa) {
+                await supabase.from("mob_conversas").update({
+                  estado: { ...(conversa.estado ?? {}), etapa: "retorno_cliente", fluxo_etapa: 6, motorista_confirmado_em: new Date().toISOString() },
+                  updated_at: new Date().toISOString(),
+                }).eq("id", conversa.id);
+              }
+              await invokeFunction("mob-sender", {}).catch(() => null);
             }
           } catch (err) {
-            console.error("[mob-driver-action] Erro ao enviar link ao passageiro (aceitar):", err);
+            console.error("[mob-driver-action] Erro no retorno ao cliente (etapa 6):", err);
+          }
+        }
+        // Recusou: o RPC já criou o despacho do próximo motorista —
+        // enfileira/envia a oferta completa para ele (sem isso o próximo
+        // nunca era avisado). Sem próximo, avisa o passageiro.
+        if (acao === "recusar") {
+          try {
+            const corridaId = ofertaAntes?.corrida?.id;
+            const proximo = (data as any)?.proximo;
+            if (corridaId && proximo?.ok && proximo?.despacho_id) {
+              const r = await invokeFunction("mob-dispatch", {
+                corrida_id: corridaId,
+                despacho_id: proximo.despacho_id,
+              });
+              console.log(`[mob-driver-action] Oferta ao próximo motorista: ok=${r.ok}`);
+            } else if (corridaId && ofertaAntes?.passageiro?.telefone) {
+              await enqueueMessage(
+                supabase,
+                ofertaAntes.passageiro.telefone,
+                `No momento não há motoristas disponíveis 😔 Pode tentar novamente em alguns minutos?`,
+                { corrida_id: corridaId },
+              );
+              await invokeFunction("mob-sender", {}).catch(() => null);
+            }
+          } catch (err) {
+            console.error("[mob-driver-action] Erro ao ofertar ao próximo motorista:", err);
           }
         }
         return jsonResponse({ ok: true, ...data });
@@ -452,6 +524,30 @@ serve(async (req) => {
         if (error) {
           return jsonResponse({ error: error.message }, 500);
         }
+        // Geofence embarque: próximo (<=500m) e chegou (<=80m), 1x cada
+        // (dedupe pela própria fila), só com corrida aceita/a_caminho.
+        try {
+          const c:any = oferta.corrida;
+          if (c && ["aceita","a_caminho"].includes(c.status) && oferta.passageiro?.telefone &&
+              Number.isFinite(Number(c.origem_lat)) && Number.isFinite(Number(c.origem_lng))) {
+            const dist = distanciaMetros(lat, lng, Number(c.origem_lat), Number(c.origem_lng));
+            const link = linkAcompanhamento(c.id);
+            const sufixo = link ? `\n🗺️ Acompanhe no mapa: ${link}` : "";
+            const alertas = dist <= 80
+              ? [{tipo:"alerta_chegou_gps", texto:`📍 Seu motorista chegou! Ele está bem pertinho do local de embarque.${sufixo}`}]
+              : dist <= 500
+              ? [{tipo:"alerta_proximo", texto:`🚗 Seu motorista está próximo — a cerca de ${Math.max(50,Math.round(dist/50)*50)} m. Já pode ir para o local de embarque.${sufixo}`}]
+              : [];
+            for (const a of alertas) {
+              const { data: ja } = await supabase.from("mob_fila_envio").select("id")
+                .eq("corrida_id", c.id).eq("tipo", a.tipo).limit(1);
+              if (!ja?.length) {
+                await enqueueMessage(supabase, oferta.passageiro.telefone, a.texto, {tipo:a.tipo, corrida_id:c.id});
+                await invokeFunction("mob-sender", {}).catch(() => null);
+              }
+            }
+          }
+        } catch(e){ console.error("[mob-driver-action] geofence:", e); }
         return jsonResponse({ ok: true, motorista_id: oferta.motorista.id, lat, lng });
       }
 

@@ -303,6 +303,11 @@ export default function Acompanhar() {
                 )}
                 {tituloPorStatus(dados.corrida.status)}
               </h2>
+              {mostrarEstimativa && alvoEstimativa === 'embarque' && distanciaEstimada != null && distanciaEstimada <= 0.5 && (
+                <div className="mt-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 p-3 text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+                  {distanciaEstimada <= 0.08 ? '📍 Seu motorista chegou! Vá ao local de embarque.' : `🚗 Motorista próximo — a cerca de ${Math.max(50, Math.round(distanciaEstimada*1000/50)*50)} m. Já pode ir para o embarque.`}
+                </div>
+              )}
               {dados.passageiro_nome && (
                 <p className="mt-1 text-sm text-muted-foreground">
                   Passageiro: {dados.passageiro_nome}

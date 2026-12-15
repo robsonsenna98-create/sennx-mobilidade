@@ -11,6 +11,7 @@ import {
   getMobConfig,
   getSupabaseClient,
   jsonResponse,
+  sendButtonsViaEvolution,
   sendViaEvolution,
 } from "../_shared/mob.ts";
 
@@ -62,7 +63,16 @@ serve(async (req) => {
       }
 
       try {
-        await sendViaEvolution(item.telefone_destino, item.corpo, instancia);
+        if (item.tipo === "botoes") {
+          let payload:any={}; try{payload=JSON.parse(item.corpo);}catch{}
+          const texto=String(payload.texto??item.corpo); const botoes=Array.isArray(payload.botoes)?payload.botoes:[];
+          try { await sendButtonsViaEvolution(item.telefone_destino, texto, botoes, instancia); }
+          catch(e){ console.warn("[mob-sender] Botões recusados, fallback texto:", e);
+            const opcoes=botoes.map((b:any)=>b.texto).join(" ou ");
+            await sendViaEvolution(item.telefone_destino, opcoes?`${texto}\n\nResponda: ${opcoes}`:texto, instancia); }
+        } else {
+          await sendViaEvolution(item.telefone_destino, item.corpo, instancia);
+        }
         await supabase
           .from("mob_fila_envio")
           .update({
