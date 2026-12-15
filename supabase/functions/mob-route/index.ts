@@ -8,13 +8,18 @@
 // -> {ok:false, erro}
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { corsHeaders, exigirAutenticado, getSupabaseClient, jsonResponse } from "../_shared/mob.ts";
+import {
+  corsHeaders,
+  exigirAutenticado,
+  getMobConfig,
+  getSupabaseClient,
+  jsonResponse,
+  type Cobertura,
+} from "../_shared/mob.ts";
 
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 const OSRM_URL = "https://router.project-osrm.org/route/v1/driving";
 const USER_AGENT = "SennxMobilidade/1.0";
-// Viés geográfico: Marataízes/ES (viewbox lon_min, lat_max, lon_max, lat_min).
-const VIEWBOX = "-41.30,-20.70,-40.50,-21.30";
 
 interface Ponto {
   lat: number;
@@ -25,6 +30,7 @@ interface Ponto {
 
 async function geocode(
   query: string | { lat: number; lng: number },
+  cobertura: Cobertura,
 ): Promise<Ponto | null> {
   if (typeof query === "object" && query !== null) {
     const lat = Number(query.lat);
@@ -35,13 +41,15 @@ async function geocode(
   const texto = String(query ?? "").trim();
   if (!texto) return null;
 
+  // Cidade atendida vem de Configurações → Cobertura (cadastro por CEP):
+  // o mesmo sistema geocodifica em Marataízes/ES ou em qualquer cidade
+  // cadastrada, sem viés fixo no código.
   const params = new URLSearchParams({
-    q: `${texto}, Marataízes, ES, Brasil`,
+    q: `${texto}, ${cobertura.cidade_nome}, ${cobertura.uf}, Brasil`,
     format: "json",
     addressdetails: "1",
     limit: "1",
     countrycodes: "br",
-    viewbox: VIEWBOX,
   });
   const res = await fetch(`${NOMINATIM_URL}?${params}`, {
     headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
@@ -55,8 +63,18 @@ async function geocode(
 
   const r = results[0];
   const addr = r.address ?? {};
-  const bairro =
+  let bairro =
     addr.suburb ?? addr.neighbourhood ?? addr.quarter ?? addr.district ?? null;
+  // Se o passageiro citou um bairro da cobertura cadastrada, usa o nome
+  // canônico da lista (casa com os Preços por bairro mesmo se o mapa
+  // devolver outro nome para o mesmo lugar).
+  const normalizar = (s: string) =>
+    s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const textoNorm = normalizar(texto);
+  const bairroCadastrado = cobertura.bairros.find(
+    (b) => b.length >= 3 && textoNorm.includes(normalizar(b)),
+  );
+  if (bairroCadastrado) bairro = bairroCadastrado;
   return {
     lat: parseFloat(r.lat),
     lng: parseFloat(r.lon),
@@ -73,7 +91,8 @@ serve(async (req) => {
   if (naoAutenticado) return naoAutenticado;
   try {
     const body = await req.json();
-    const origem = await geocode(body?.origem);
+    const config = await getMobConfig(getSupabaseClient());
+    const origem = await geocode(body?.origem, config.cobertura);
     if (!origem) {
       return jsonResponse({
         ok: false,
@@ -81,7 +100,7 @@ serve(async (req) => {
         detalhe: "Não consegui localizar o endereço de origem. Peça um endereço mais completo (rua, número e bairro).",
       });
     }
-    const destino = await geocode(body?.destino);
+    const destino = await geocode(body?.destino, config.cobertura);
     if (!destino) {
       return jsonResponse({
         ok: false,

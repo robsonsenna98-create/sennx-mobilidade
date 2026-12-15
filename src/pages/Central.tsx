@@ -41,6 +41,7 @@ import MapaCorrida from '../components/MapaCorrida';
 import ThemeToggle from '../components/ThemeToggle';
 import { usePosicaoMotorista } from '../hooks/usePosicaoMotorista';
 import { cn, formatBRL, formatDateTime } from '../lib/utils';
+import { buscarCidadePorCep, dedupeBairros } from '../lib/cidade';
 import {
   DESPESA_CATEGORIAS,
   OPERACAO_STATUS_LABEL,
@@ -386,9 +387,20 @@ async function buscarConfig(): Promise<{
       taxa_espera: 0,
       taxa_noturna_pct: 0,
     } as Tarifa);
-  const cobertura =
+  const coberturaBruta =
     (data?.find((r) => r.key === 'cobertura')?.value as Cobertura | undefined) ??
     ({ cidade: 'Marataízes/ES', bairros: [] } as Cobertura);
+  // Cadastro antigo só tinha "Cidade/UF" junto: separa para os campos novos.
+  const partesCidade = String(coberturaBruta.cidade ?? '').split('/');
+  const cobertura: Cobertura = {
+    ...coberturaBruta,
+    bairros: coberturaBruta.bairros ?? [],
+    cidade_nome:
+      coberturaBruta.cidade_nome ?? (partesCidade[0]?.trim() || undefined),
+    uf:
+      coberturaBruta.uf ??
+      (partesCidade[1]?.trim().toUpperCase() || undefined),
+  };
   const appUrl =
     (data?.find((r) => r.key === 'app_url')?.value as string | undefined) ?? '';
   const whatsapp =
@@ -1364,6 +1376,11 @@ export default function Central() {
   const [tarifaForm, setTarifaForm] = useState<Tarifa | null>(null);
   const [coberturaForm, setCoberturaForm] = useState<Cobertura | null>(null);
   const [bairrosTexto, setBairrosTexto] = useState('');
+  // Cadastro de cidade por CEP (Configurações → Cobertura): a busca só
+  // preenche o formulário; a cidade atual só muda ao salvar.
+  const [cepForm, setCepForm] = useState('');
+  const [buscandoCidade, setBuscandoCidade] = useState(false);
+  const [cidadeBuscaInfo, setCidadeBuscaInfo] = useState<string | null>(null);
   const [appUrlForm, setAppUrlForm] = useState('');
   const [salvandoConfig, setSalvandoConfig] = useState(false);
 
@@ -1391,6 +1408,7 @@ export default function Central() {
       setTarifaForm(config.data.tarifa);
       setCoberturaForm(config.data.cobertura);
       setBairrosTexto((config.data.cobertura.bairros ?? []).join(', '));
+      setCepForm(config.data.cobertura.cep ?? '');
       setAppUrlForm(config.data.appUrl ?? '');
       setWhatsappForm(config.data.whatsapp.numero_central ?? '');
       setWhatsappAtual(config.data.whatsapp);
@@ -1410,18 +1428,58 @@ export default function Central() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aba, config.data]);
 
+  /** CEP -> cidade/UF + bairros (ViaCEP + IBGE + OpenStreetMap). Só preenche o formulário. */
+  async function buscarCidade() {
+    if (!coberturaForm || buscandoCidade) return;
+    setErroGeral(null);
+    setCidadeBuscaInfo(null);
+    setBuscandoCidade(true);
+    try {
+      const r = await buscarCidadePorCep(cepForm);
+      setCoberturaForm({
+        ...coberturaForm,
+        cidade: r.cidade,
+        cidade_nome: r.cidadeNome,
+        uf: r.uf,
+        cep: r.cep,
+        ibge: r.ibge,
+        bairros: r.bairros,
+        bairros_fonte: 'ViaCEP + IBGE + OpenStreetMap',
+      });
+      setBairrosTexto(r.bairros.join(', '));
+      setCidadeBuscaInfo(
+        `${r.cidade}: ${r.bairros.length} bairro(s) carregado(s) ` +
+          `(IBGE: ${r.fonte.ibgeDistritos} distrito(s)/subdistrito(s); ` +
+          `OpenStreetMap: ${r.fonte.osmBairros} registro(s)). ` +
+          `Confira/edite a lista e clique em "Salvar configurações" para valer — ` +
+          `a cidade atual não muda até salvar.` +
+          (r.avisos.length ? ` ${r.avisos.join(' ')}` : ''),
+      );
+    } catch (err) {
+      setErroGeral(err instanceof Error ? err.message : 'Não consegui buscar a cidade pelo CEP.');
+    } finally {
+      setBuscandoCidade(false);
+    }
+  }
+
   async function salvarConfig(e: React.FormEvent) {
     e.preventDefault();
     if (!tarifaForm || !coberturaForm) return;
     setErroGeral(null);
     setAviso(null);
     setSalvandoConfig(true);
+    const cidadeNomeSalvar = (coberturaForm.cidade_nome ?? '').trim();
+    const ufSalvar = (coberturaForm.uf ?? '').trim().toUpperCase();
     const coberturaSalvar: Cobertura = {
-      cidade: coberturaForm.cidade,
-      bairros: bairrosTexto
-        .split(',')
-        .map((b) => b.trim())
-        .filter(Boolean),
+      ...coberturaForm,
+      cidade:
+        cidadeNomeSalvar && ufSalvar
+          ? `${cidadeNomeSalvar}/${ufSalvar}`
+          : coberturaForm.cidade.trim(),
+      cidade_nome: cidadeNomeSalvar || undefined,
+      uf: ufSalvar || undefined,
+      cep: cepForm.replace(/\D/g, '') || coberturaForm.cep,
+      bairros: dedupeBairros(bairrosTexto.split(',')),
     };
     // Número principal da operação: só dígitos, com DDI 55 quando faltar.
     const digitosNumero = whatsappForm.replace(/\D/g, '');
@@ -1463,6 +1521,7 @@ export default function Central() {
       return;
     }
     setCoberturaForm(coberturaSalvar);
+    setBairrosTexto(coberturaSalvar.bairros.join(', '));
     setAviso('Configurações salvas.');
     queryClient.invalidateQueries({ queryKey: ['mob-config'] });
   }
@@ -3306,30 +3365,100 @@ export default function Central() {
                 <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                   <h3 className="font-medium">Cobertura</h3>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Cidade atendida e bairros cobertos.
+                    Cidade atendida e bairros cobertos. Para vender em outra
+                    cidade: digite um CEP dela e o sistema puxa a cidade/UF e
+                    os bairros automaticamente (ViaCEP + IBGE +
+                    OpenStreetMap). Confira, edite se precisar e salve — a
+                    Eva e os preços por bairro passam a usar a nova cidade.
                   </p>
                   <div className="mt-4 space-y-3">
+                    <div className="flex flex-wrap items-end gap-2">
+                      <label className="block flex-1 text-sm font-medium">
+                        CEP da cidade
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          placeholder="Ex.: 40026-280"
+                          value={cepForm}
+                          onChange={(e) => setCepForm(e.target.value)}
+                          className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={buscandoCidade || cepForm.replace(/\D/g, '').length !== 8}
+                        onClick={() => void buscarCidade()}
+                        className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-teal-600/25 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
+                      >
+                        {buscandoCidade ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Search className="h-4 w-4" />
+                        )}
+                        {buscandoCidade ? 'Buscando…' : 'Buscar cidade e bairros'}
+                      </button>
+                    </div>
+                    {buscandoCidade && (
+                      <p className="text-xs text-muted-foreground">
+                        Consultando ViaCEP, IBGE e OpenStreetMap — cidade
+                        grande pode levar até 1 minuto.
+                      </p>
+                    )}
+                    {cidadeBuscaInfo && (
+                      <p className="rounded-xl border border-teal-300/60 bg-teal-50 px-3.5 py-2.5 text-xs text-teal-900 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-100">
+                        {cidadeBuscaInfo}
+                      </p>
+                    )}
+                    <div className="grid grid-cols-[1fr_90px] gap-2">
+                      <label className="block text-sm font-medium">
+                        Cidade
+                        <input
+                          type="text"
+                          required
+                          value={coberturaForm.cidade_nome ?? coberturaForm.cidade}
+                          onChange={(e) =>
+                            setCoberturaForm({
+                              ...coberturaForm,
+                              cidade_nome: e.target.value,
+                              cidade: e.target.value,
+                            })
+                          }
+                          className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
+                        />
+                      </label>
+                      <label className="block text-sm font-medium">
+                        UF
+                        <input
+                          type="text"
+                          maxLength={2}
+                          placeholder="ES"
+                          value={coberturaForm.uf ?? ''}
+                          onChange={(e) =>
+                            setCoberturaForm({
+                              ...coberturaForm,
+                              uf: e.target.value.toUpperCase(),
+                            })
+                          }
+                          className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm uppercase shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
+                        />
+                      </label>
+                    </div>
                     <label className="block text-sm font-medium">
-                      Cidade
-                      <input
-                        type="text"
-                        required
-                        value={coberturaForm.cidade}
-                        onChange={(e) =>
-                          setCoberturaForm({ ...coberturaForm, cidade: e.target.value })
-                        }
-                        className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
-                      />
-                    </label>
-                    <label className="block text-sm font-medium">
-                      Bairros (separados por vírgula)
+                      Bairros atendidos ({dedupeBairros(bairrosTexto.split(',')).length}) —
+                      separados por vírgula, editável
                       <textarea
-                        rows={5}
+                        rows={8}
                         value={bairrosTexto}
                         onChange={(e) => setBairrosTexto(e.target.value)}
                         className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                       />
                     </label>
+                    <p className="text-xs text-muted-foreground">
+                      A lista automática pode faltar bairro novo ou trazer
+                      nome popular: ajuste aqui. Os bairros alimentam as
+                      sugestões de “Preços por bairro” abaixo e a Eva reconhece
+                      os nomes na conversa.
+                    </p>
                     <label className="block text-sm font-medium">
                       URL do app (para o link de acompanhamento)
                       <input

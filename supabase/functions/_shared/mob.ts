@@ -69,9 +69,21 @@ export interface WhatsappConfig {
   observacao?: string;
 }
 
+/** Cidade atendida (Configurações → Cobertura, cadastro por CEP). */
+export interface Cobertura {
+  /** Rótulo "Cidade/UF" (campo original, compatibilidade). */
+  cidade: string;
+  cidade_nome: string;
+  uf: string;
+  cep?: string;
+  ibge?: string | null;
+  bairros: string[];
+  bairros_fonte?: string;
+}
+
 export interface MobConfig {
   tarifa: Tarifa;
-  cobertura: { cidade: string; bairros: string[] };
+  cobertura: Cobertura;
   whatsapp: WhatsappConfig;
   /** Quando true, a Eva não responde automaticamente (a central assume). */
   eva_pausada: boolean;
@@ -87,6 +99,31 @@ const DEFAULT_TARIFA: Tarifa = {
   taxa_noturna_pct: 0,
 };
 
+/**
+ * Normaliza a cobertura salva: cadastro antigo só tinha cidade "Nome/UF";
+ * cadastro por CEP traz cidade_nome/uf/cep/ibge separados. Sem registro,
+ * vale Marataízes/ES (operação atual) — trocar de cidade é só salvar outra
+ * em Configurações → Cobertura, sem travar quem já opera.
+ */
+export function normalizarCobertura(value: any): Cobertura {
+  const v = value && typeof value === "object" ? value : {};
+  const partes = String(v.cidade ?? "").split("/");
+  const cidadeNome = String(v.cidade_nome ?? partes[0] ?? "").trim() || "Marataízes";
+  const uf = String(v.uf ?? partes[1] ?? "").trim().toUpperCase() || "ES";
+  const bairros = Array.isArray(v.bairros)
+    ? v.bairros.map((b: any) => String(b).trim()).filter(Boolean)
+    : [];
+  return {
+    cidade: `${cidadeNome}/${uf}`,
+    cidade_nome: cidadeNome,
+    uf,
+    cep: v.cep ? String(v.cep) : undefined,
+    ibge: v.ibge ? String(v.ibge) : null,
+    bairros,
+    bairros_fonte: v.bairros_fonte ? String(v.bairros_fonte) : undefined,
+  };
+}
+
 /** Lê as linhas de mob_config (tarifa, cobertura, whatsapp, eva_pausada). */
 export async function getMobConfig(supabase: any): Promise<MobConfig> {
   const { data, error } = await supabase.from("mob_config").select("key, value");
@@ -98,7 +135,7 @@ export async function getMobConfig(supabase: any): Promise<MobConfig> {
 
   return {
     tarifa: { ...DEFAULT_TARIFA, ...(byKey.tarifa ?? {}) },
-    cobertura: byKey.cobertura ?? { cidade: "Marataízes/ES", bairros: [] },
+    cobertura: normalizarCobertura(byKey.cobertura),
     whatsapp: byKey.whatsapp ?? { numero_central: null, instancia: "sennx-mobilidade" },
     eva_pausada: byKey.eva_pausada === true,
   };
@@ -258,12 +295,14 @@ export function linkMapaOrigem(
   origemTexto: string | null | undefined,
   origemLat: number | string | null | undefined,
   origemLng: number | string | null | undefined,
+  cidade?: string | null,
 ): string {
   const lat = Number(origemLat);
   const lng = Number(origemLng);
+  const cidadeBusca = (cidade ?? "Marataízes/ES").replace("/", " - ");
   const query = Number.isFinite(lat) && Number.isFinite(lng) && origemLat != null && origemLng != null
     ? `${lat},${lng}`
-    : `${origemTexto ?? ""}, Marataízes - ES`;
+    : `${origemTexto ?? ""}, ${cidadeBusca}`;
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
@@ -281,6 +320,8 @@ export interface OfertaMotoristaInput {
   distanciaKm?: number | string | null;
   tempoMin?: number | string | null;
   linkAceitarRecusar: string;
+  /** Cidade atendida "Nome/UF" (cobertura) para o link do mapa. */
+  cidade?: string | null;
 }
 
 /**
@@ -304,7 +345,7 @@ export function montarMensagemOfertaMotorista(input: OfertaMotoristaInput): stri
     ``,
     `👤 Cliente: ${input.clienteNome?.trim() || "—"} • ${input.clienteTelefone?.trim() || "—"}`,
     `📍 Pegar: ${input.origemTexto}`,
-    `🗺️ Mapa: ${linkMapaOrigem(input.origemTexto, input.origemLat, input.origemLng)}`,
+    `🗺️ Mapa: ${linkMapaOrigem(input.origemTexto, input.origemLat, input.origemLng, input.cidade)}`,
     `🏁 Levar: ${input.destinoTexto}`,
     `👥 Passageiros: ${input.qtdPassageiros ?? 1} · 🕐 ${input.quando}`,
     `💰 Valor: R$ ${formatBRL(input.preco)} · ${pagamento}`,

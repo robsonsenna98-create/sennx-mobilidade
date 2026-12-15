@@ -209,8 +209,16 @@ export interface Tarifa {
 }
 
 export interface Cobertura {
+  /** Rótulo "Cidade/UF" (campo original, mantido por compatibilidade). */
   cidade: string;
   bairros: string[];
+  /** Cadastro por CEP (Configurações → Cobertura): cidade/UF separados. */
+  cidade_nome?: string;
+  uf?: string;
+  cep?: string;
+  ibge?: string | null;
+  /** De onde veio a lista de bairros (ViaCEP/IBGE/OpenStreetMap/manual). */
+  bairros_fonte?: string;
 }
 
 /** WhatsApp da operação (mob_config 'whatsapp'). */

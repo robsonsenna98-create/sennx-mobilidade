@@ -83,11 +83,11 @@ const calcularCorridaTool = {
       properties: {
         origem: {
           type: "string",
-          description: "Endereço de origem (ex: 'Rua X, 123, Centro, Marataízes') ou 'LOCALIZACAO:lat,lng'",
+          description: "Endereço de origem na cidade atendida (ex: 'Rua X, 123, Centro') ou 'LOCALIZACAO:lat,lng'",
         },
         destino: {
           type: "string",
-          description: "Endereço de destino (ex: 'Praia Central, Marataízes') ou 'LOCALIZACAO:lat,lng'",
+          description: "Endereço de destino na cidade atendida (ex: 'Praia Central, Centro') ou 'LOCALIZACAO:lat,lng'",
         },
         qtd_passageiros: {
           type: "integer",
@@ -224,12 +224,21 @@ const STATUS_ATIVOS = [
   "em_andamento",
 ];
 
-function buildSystemPrompt(tarifa: any, estado: any, nome: string | null, jaSaudouHistorico = false, ficha: any = null): string {
+function buildSystemPrompt(tarifa: any, estado: any, nome: string | null, jaSaudouHistorico = false, ficha: any = null, cobertura: any = null): string {
+  // Cidade/bairros vêm de Configurações → Cobertura (cadastro por CEP):
+  // a mesma Eva atende Marataízes/ES hoje ou outra cidade amanhã.
+  const cidadeAtendida = cobertura?.cidade ?? "Marataízes/ES";
+  const bairrosAtendidos: string[] = Array.isArray(cobertura?.bairros)
+    ? cobertura.bairros.filter(Boolean)
+    : [];
+  const linhaBairros = bairrosAtendidos.length
+    ? `\n- Bairros atendidos em ${cidadeAtendida} (reconheça estes nomes; preço por bairro só via ferramenta): ${bairrosAtendidos.slice(0, 160).join(", ")}${bairrosAtendidos.length > 160 ? ` e outros ${bairrosAtendidos.length - 160}` : ""}. Se o passageiro citar bairro fora da lista, não recuse de cara: peça o endereço completo e deixe a ferramenta calcular.`
+    : "";
   const taxaNoturnaLinha = Number(tarifa.taxa_noturna_pct ?? 0) > 0
     ? `- Taxa noturna: entre 22:00 e 05:59 pode haver acréscimo de ${Number(tarifa.taxa_noturna_pct)}% no preço calculado. Quem aplica e informa é a tool calcular_corrida (taxa_noturna: true); só avise se ela informar.`
     : "";
   const jaSaudou = jaSaudouHistorico || (estado?.etapa && estado.etapa !== "saudacao");
-  return `Você é a Eva, atendente da central de corridas Sennx Mobilidade em Marataízes/ES, atendendo pelo WhatsApp.
+  return `Você é a Eva, atendente da central de corridas Sennx Mobilidade em ${cidadeAtendida}, atendendo pelo WhatsApp.${linhaBairros}
 
 ESCOPO ÚNICO: corridas. Status e cancelamento da corrida também são com você.
 
@@ -346,6 +355,7 @@ serve(async (req) => {
   const naoAutenticado = await exigirAutenticado(req, supabase);
   if (naoAutenticado) return naoAutenticado;
   const geminiApiKey = Deno.env.get("GEMINI_API_KEY");
+  const tInicio = Date.now();
   let conversaId: string | undefined;
   let telefone: string | undefined;
 
@@ -369,26 +379,41 @@ serve(async (req) => {
     let estado: any = conversa.estado ?? {};
     if (!estado.etapa) estado.etapa = "saudacao";
 
-    let passageiro: any = null;
-    if (conversa.passageiro_id) {
-      const { data } = await supabase
-        .from("mob_passageiros")
-        .select("id, nome, telefone")
-        .eq("id", conversa.passageiro_id)
-        .maybeSingle();
-      passageiro = data;
-    }
+    // LATÊNCIA (2026-12-15): tudo que não depende um do outro vai em
+    // paralelo — antes eram 5 consultas sequenciais antes do Gemini
+    // (passageiro, ficha 50 corridas, config, operação, histórico 20).
+    // Agora: 1 rodada paralela, ficha com 20 corridas e histórico com
+    // 12 mensagens truncadas (o estado já carrega os dados da corrida).
+    const passageiroId = conversa.passageiro_id ?? null;
+    const [passRes, corridasRes, config, operacaoStatus, historicoRes] =
+      await Promise.all([
+        passageiroId
+          ? supabase.from("mob_passageiros").select("id, nome, telefone")
+            .eq("id", passageiroId).maybeSingle()
+          : Promise.resolve({ data: null }),
+        passageiroId
+          ? supabase.from("mob_corridas")
+            .select("origem_texto, destino_texto, forma_pagamento, status, created_at")
+            .eq("passageiro_id", passageiroId)
+            .order("created_at", { ascending: false }).limit(20)
+          : Promise.resolve({ data: [] }),
+        getMobConfig(supabase),
+        getOperacaoStatus(supabase),
+        supabase.from("mob_mensagens").select("direcao, corpo")
+          .eq("conversa_id", conversaId)
+          .order("created_at", { ascending: false }).limit(12),
+      ]);
+    const passageiro: any = passRes?.data ?? null;
+    const tarifa = config.tarifa;
+    // Bloqueio por inadimplência: defesa em confirmar/agendar (ver abaixo).
+    const operacaoBloqueada = operacaoStatus.status === "bloqueada";
+    const historico = historicoRes?.data;
+    const tBanco = Date.now();
 
     // Ficha do cliente: histórico + origem frequente (cadastro automático).
     let ficha: any = { totalCorridas: 0, origemFrequente: null };
     if (passageiro?.id) {
-      const { data: corridasCliente } = await supabase
-        .from("mob_corridas")
-        .select("origem_texto, destino_texto, forma_pagamento, status, created_at")
-        .eq("passageiro_id", passageiro.id)
-        .order("created_at", { ascending: false })
-        .limit(50);
-      const lista = corridasCliente ?? [];
+      const lista = corridasRes?.data ?? [];
       const maisFrequente = (campo: string) => {
         const contagem = new Map<string, number>();
         for (const c of lista) {
@@ -406,27 +431,12 @@ serve(async (req) => {
       };
     }
 
-    const config = await getMobConfig(supabase);
-    const tarifa = config.tarifa;
-
-    // Bloqueio por inadimplência (mob_config 'operacao_status', helper
-    // getOperacaoStatus em _shared/mob.ts — valor jsonb {"status":"ativa"}
-    // ou {"status":"bloqueada"}). Sem a chave no banco, considera a
-    // operação ativa. A defesa que recusa a criação de corrida fica em
-    // confirmar_corrida / agendar_corrida.
-    const operacaoBloqueada =
-      (await getOperacaoStatus(supabase)).status === "bloqueada";
-
-    // 2. Histórico recente (a mensagem atual já foi gravada pelo webhook).
-    const { data: historico } = await supabase
-      .from("mob_mensagens")
-      .select("direcao, corpo")
-      .eq("conversa_id", conversaId)
-      .order("created_at", { ascending: false })
-      .limit(20);
+    // 2. Histórico recente (já lido em paralelo acima; mensagem atual
+    // gravada pelo webhook). Trunca mensagens longas: contexto menor =
+    // Gemini responde mais rápido, sem perder o fio (estado guarda dados).
     const messages: any[] = [...(historico ?? [])].reverse().map((m: any) => ({
       role: m.direcao === "entrada" ? "user" : "assistant",
-      content: m.corpo,
+      content: String(m.corpo ?? "").slice(0, 400),
     }));
 
     // Fluxo 1→2: conversa já saudada e sem tarifa = coleta (etapa 2).
@@ -473,7 +483,7 @@ serve(async (req) => {
     ];
 
     // 3. Primeira chamada ao Gemini.
-    let aiMessage = await callGemini(geminiApiKey, buildSystemPrompt(tarifa, estado, passageiro?.nome, messages.some((m: any) => m.role === "assistant"), ficha), messages, tools);
+    let aiMessage = await callGemini(geminiApiKey, buildSystemPrompt(tarifa, estado, passageiro?.nome, messages.some((m: any) => m.role === "assistant"), ficha, config.cobertura), messages, tools);
     let replyText = aiMessage?.content ?? "";
 
     // 4. Executa tool calls (no máximo 2 rodadas).
@@ -505,7 +515,7 @@ serve(async (req) => {
           content: JSON.stringify(result.data),
         });
       }
-      aiMessage = await callGemini(geminiApiKey, buildSystemPrompt(tarifa, estado, passageiro?.nome, messages.some((m: any) => m.role === "assistant"), ficha), messages, tools);
+      aiMessage = await callGemini(geminiApiKey, buildSystemPrompt(tarifa, estado, passageiro?.nome, messages.some((m: any) => m.role === "assistant"), ficha, config.cobertura), messages, tools);
       replyText = aiMessage?.content ?? replyText;
     }
 
@@ -514,12 +524,8 @@ serve(async (req) => {
       replyText = "Desculpe, não entendi. Pode me dizer de onde você quer sair e para onde vai? 🙂";
     }
 
-    // 5. Persiste estado, grava a resposta e enfileira o envio.
-    await supabase
-      .from("mob_conversas")
-      .update({ estado, updated_at: new Date().toISOString() })
-      .eq("id", conversaId);
-    await saveOutgoing(supabase, conversaId, replyText);
+    // 5. Persiste estado, grava a resposta e enfileira o envio — em
+    // paralelo (antes 3 escritas sequenciais atrasavam o mob-sender).
     // Botões selecionáveis etapa 4 (fallback texto no mob-sender).
     const botoes = estado.preco && !estado.corrida_id
       ? (!estado.forma_pagamento
@@ -528,10 +534,19 @@ serve(async (req) => {
               ? [{id:"confirmar_sim",texto:"✅ Sim, confirmar"},{id:"confirmar_nao",texto:"❌ Não"}]
               : null))
       : null;
-    if (botoes) await enqueueButtons(supabase, telefone, replyText, botoes, {corrida_id: estado.corrida_id ?? null});
-    else await enqueueMessage(supabase, telefone, replyText, { corrida_id: estado.corrida_id ?? null });
+    await Promise.all([
+      supabase.from("mob_conversas")
+        .update({ estado, updated_at: new Date().toISOString() })
+        .eq("id", conversaId),
+      saveOutgoing(supabase, conversaId, replyText),
+      botoes
+        ? enqueueButtons(supabase, telefone, replyText, botoes, {corrida_id: estado.corrida_id ?? null})
+        : enqueueMessage(supabase, telefone, replyText, { corrida_id: estado.corrida_id ?? null }),
+    ]);
+    const latenciaMs = Date.now() - tInicio;
+    console.log(`[mob-orchestrator] latencia total=${latenciaMs}ms banco=${tBanco - tInicio}ms gemini_e_tools=${Date.now() - tBanco}ms`);
 
-    return jsonResponse({ ok: true, etapa: estado.etapa, reply: replyText });
+    return jsonResponse({ ok: true, etapa: estado.etapa, reply: replyText, latencia_ms: latenciaMs });
   } catch (error) {
     console.error("[mob-orchestrator] Error:", error);
     const message = error instanceof Error ? error.message : "Unknown error";
@@ -559,24 +574,32 @@ async function callGemini(
   tools: any[],
   tentativa = 0,
 ): Promise<any> {
+  const tGemini = Date.now();
   const res = await fetch(GEMINI_AI_URL, {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    // Timeout duro: sem isto uma chamada travada deixava a Eva muda por
+    // dezenas de segundos; com abort, cai no fallback curto rápido.
+    signal: AbortSignal.timeout(15000),
     body: JSON.stringify({
       model: GEMINI_MODEL,
       messages: [{ role: "system", content: systemPrompt }, ...messages],
       temperature: 0.3,
-      max_tokens: 400,
+      // Resposta WhatsApp tem no máximo 2 frases: 220 tokens bastam e
+      // cortam geração longa desnecessária.
+      max_tokens: 220,
       tools,
       tool_choice: "auto",
     }),
   });
+  console.log(`[mob-orchestrator] Gemini ${res.status} em ${Date.now() - tGemini}ms (tentativa ${tentativa})`);
   if (!res.ok) {
     const text = await res.text();
     console.error("[mob-orchestrator] Gemini error:", res.status, text.substring(0, 500));
-    // Uma retentativa em limite/instabilidade transitória (429/5xx).
+    // Uma retentativa rápida em limite/instabilidade (429/5xx) — antes
+    // dormia 3s, o que sozinho explicava boa parte da demora percebida.
     if ((res.status === 429 || res.status >= 500) && tentativa < 1) {
-      await new Promise((r) => setTimeout(r, 3000));
+      await new Promise((r) => setTimeout(r, 700));
       return callGemini(apiKey, systemPrompt, messages, tools, tentativa + 1);
     }
     throw new Error(`Gemini error: ${res.status}`);

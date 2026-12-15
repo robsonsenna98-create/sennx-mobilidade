@@ -18,6 +18,7 @@ import {
   corsHeaders,
   enqueueMessage,
   exigirAutenticado,
+  getMobConfig,
   getSupabaseClient,
   invokeFunction,
   jsonResponse,
@@ -70,6 +71,7 @@ serve(async (req) => {
         distanciaKm: d.distancia_km ?? 4.2,
         tempoMin: d.tempo_min ?? 12,
         linkAceitarRecusar: linkMotorista("SIMULACAO"),
+        cidade: d.cidade ?? null,
       });
       const confirmacao = montarMensagemMotoristaConfirmado({
         motoristaNome: d.motorista_nome ?? "Motorista Teste",
@@ -201,6 +203,7 @@ serve(async (req) => {
       }
     }
 
+    const config = await getMobConfig(supabase);
     const corpo = montarMensagemOfertaMotorista({
       clienteNome: passageiro?.nome ?? null,
       clienteTelefone: passageiro?.telefone ?? null,
@@ -215,6 +218,7 @@ serve(async (req) => {
       distanciaKm: corrida.distancia_km,
       tempoMin: corrida.tempo_min,
       linkAceitarRecusar: linkMotorista(token),
+      cidade: config.cobertura.cidade,
     });
 
     const filaId = await enqueueMessage(supabase, motorista.telefone, corpo, {
