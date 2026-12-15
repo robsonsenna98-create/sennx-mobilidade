@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -1281,8 +1281,10 @@ export default function Central() {
     estado: string;
     numero_conectado: string | null;
     qr_code: string | null;
+    webhook_ok?: boolean;
   } | null>(null);
   const [whatsappCarregando, setWhatsappCarregando] = useState(false);
+  const whatsappChamadaEmAndamento = useRef(false);
   const [whatsappErro, setWhatsappErro] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1298,11 +1300,14 @@ export default function Central() {
     }
   }, [config.data, tarifaForm]);
 
-  // Carrega o status do WhatsApp ao abrir a aba Configurações.
+  // Status do WhatsApp: carrega ao abrir Configurações e atualiza a cada
+  // 20s (antes era lido uma vez só e o painel mostrava "Conectado" com a
+  // sessão travada/caída).
   useEffect(() => {
-    if (aba === 'config' && config.data && whatsappStatus === null) {
-      void chamarWhatsapp('status');
-    }
+    if (aba !== 'config' || !config.data) return;
+    void chamarWhatsapp('status');
+    const timer = window.setInterval(() => void chamarWhatsapp('status'), 20000);
+    return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aba, config.data]);
 
@@ -1359,11 +1364,16 @@ export default function Central() {
 
   /** Chama a edge function mob-whatsapp (status / connect / disconnect). */
   async function chamarWhatsapp(acao: 'status' | 'connect' | 'disconnect') {
+    if (whatsappChamadaEmAndamento.current) return;
+    whatsappChamadaEmAndamento.current = true;
     setWhatsappCarregando(true);
     setWhatsappErro(null);
     try {
       const resp = await fetch(WHATSAPP_FUNCTION_URL, {
         method: 'POST',
+        // Sem timeout, uma chamada travada deixava whatsappCarregando=true
+        // para sempre e todos os botões (incl. Desconectar) desativados.
+        signal: AbortSignal.timeout(25000),
         headers: {
           'Content-Type': 'application/json',
           apikey: WHATSAPP_ANON_KEY,
@@ -1379,26 +1389,36 @@ export default function Central() {
         estado?: string;
         numero_conectado?: string | null;
         qr_code?: string | null;
+        webhook_ok?: boolean;
       };
       if (!resp.ok || data.success === false) {
         setWhatsappErro(data.error ?? 'Não foi possível falar com o WhatsApp.');
         return;
       }
-      setWhatsappStatus({
+      setWhatsappStatus((anterior) => ({
         existe: data.existe ?? false,
         conectado: data.conectado ?? false,
         estado: data.estado ?? '',
         numero_conectado: data.numero_conectado ?? null,
-        qr_code: data.qr_code ?? null,
-      });
+        // Polling de status não apaga o QR que está na tela aguardando leitura.
+        qr_code:
+          data.qr_code ??
+          (acao === 'status' && !data.conectado ? anterior?.qr_code ?? null : null),
+        webhook_ok: data.webhook_ok,
+      }));
       if (acao === 'disconnect') setAviso('WhatsApp desconectado.');
       if (acao === 'connect' && data.conectado) {
         setAviso('WhatsApp já estava conectado.');
       }
       queryClient.invalidateQueries({ queryKey: ['mob-config'] });
-    } catch {
-      setWhatsappErro('Não foi possível falar com o WhatsApp. Tente novamente.');
+    } catch (err) {
+      setWhatsappErro(
+        err instanceof DOMException && err.name === 'TimeoutError'
+          ? 'O servidor do WhatsApp demorou demais para responder. Tente Atualizar status.'
+          : 'Não foi possível falar com o WhatsApp. Tente novamente.',
+      );
     } finally {
+      whatsappChamadaEmAndamento.current = false;
       setWhatsappCarregando(false);
     }
   }
@@ -3185,11 +3205,13 @@ export default function Central() {
                             : 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200',
                         )}
                       >
-                        {whatsappCarregando
-                          ? 'Verificando…'
-                          : whatsappStatus?.conectado
-                            ? 'Conectado'
-                            : 'Desconectado'}
+                        {whatsappStatus?.conectado
+                          ? 'Conectado'
+                          : whatsappStatus?.estado === 'instavel'
+                            ? 'Conexão instável'
+                            : whatsappCarregando && !whatsappStatus
+                              ? 'Verificando…'
+                              : 'Desconectado'}
                       </span>
                       <p className="text-sm text-muted-foreground">
                         Instância sennx-mobilidade
@@ -3200,6 +3222,12 @@ export default function Central() {
                     </div>
                     {whatsappErro && (
                       <p className="text-sm text-destructive">{whatsappErro}</p>
+                    )}
+                    {whatsappStatus?.conectado && whatsappStatus.webhook_ok === false && (
+                      <p className="text-sm text-amber-700 dark:text-amber-300">
+                        Conectado, mas o recebimento de mensagens (webhook) está
+                        com problema — clique em Atualizar status para corrigir.
+                      </p>
                     )}
 
                     <div className="flex flex-wrap gap-2">
@@ -3224,7 +3252,7 @@ export default function Central() {
                       >
                         <RefreshCw className="h-4 w-4" /> Atualizar status
                       </button>
-                      {whatsappStatus?.conectado && (
+                      {whatsappStatus?.existe && (
                         <button
                           type="button"
                           disabled={whatsappCarregando}

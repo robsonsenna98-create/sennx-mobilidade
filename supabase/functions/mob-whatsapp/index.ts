@@ -93,6 +93,9 @@ async function evo(
 ): Promise<EvolutionCall> {
   const res = await fetch(`${baseUrl}${path}`, {
     ...init,
+    // Sem timeout, uma Evolution travada congelava a função e, no painel,
+    // todos os botões ficavam desativados para sempre (carregando eterno).
+    signal: AbortSignal.timeout(8000),
     headers: { ...(init.headers ?? {}), apikey: apiKey },
   });
   const text = await res.text();
@@ -132,11 +135,11 @@ function numeroDeJid(jid: string | null): string | null {
   return digitos || null;
 }
 
-/** Lista as instâncias e diz se a nossa existe. */
-async function instanciaExiste(
+/** Lista as instâncias e devolve os dados da nossa (status real incluído). */
+async function instanciaInfo(
   baseUrl: string,
   apiKey: string,
-): Promise<boolean | null> {
+): Promise<{ existe: boolean; connectionStatus: string; ownerJid: string | null } | null> {
   try {
     const call = await evo(baseUrl, apiKey, "/instance/fetchInstances");
     if (!call.ok) {
@@ -148,13 +151,61 @@ async function instanciaExiste(
       : Array.isArray(call.data?.instance)
         ? call.data.instance
         : [];
-    return lista.some(
+    const nossa = lista.find(
       (i: any) =>
         i?.instanceName === INSTANCE_NAME || i?.name === INSTANCE_NAME,
     );
+    if (!nossa) return { existe: false, connectionStatus: "", ownerJid: null };
+    return {
+      existe: true,
+      connectionStatus: nossa.connectionStatus ?? nossa.status ?? "",
+      ownerJid: nossa.ownerJid ?? nossa.owner ?? null,
+    };
   } catch (err) {
     console.error("[mob-whatsapp] fetchInstances erro de rede:", err);
     return null;
+  }
+}
+
+/**
+ * Confere o webhook da instância e corrige se estiver errado/desligado.
+ * Sessão "open" com webhook quebrado = Eva muda (mensagem não chega).
+ */
+async function garantirWebhook(
+  baseUrl: string,
+  apiKey: string,
+  webhookUrl: string,
+): Promise<{ webhook_ok: boolean; webhook_corrigido: boolean }> {
+  try {
+    const find = await evo(baseUrl, apiKey, `/webhook/find/${INSTANCE_NAME}`);
+    const atual = find.data?.webhook ?? find.data ?? {};
+    const eventos: string[] = atual.events ?? [];
+    const ok =
+      find.ok &&
+      atual.enabled !== false &&
+      atual.url === webhookUrl &&
+      eventos.some((e) => String(e).toUpperCase() === "MESSAGES_UPSERT");
+    if (ok) return { webhook_ok: true, webhook_corrigido: false };
+    const set = await evo(baseUrl, apiKey, `/webhook/set/${INSTANCE_NAME}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        webhook: {
+          enabled: true,
+          url: webhookUrl,
+          webhook_by_events: false,
+          webhook_base64: false,
+          events: ["MESSAGES_UPSERT", "CONNECTION_UPDATE", "QRCODE_UPDATED"],
+        },
+      }),
+    });
+    console.warn(
+      `[mob-whatsapp] Webhook estava incorreto (url=${atual.url ?? "?"}, enabled=${atual.enabled}); correção ${set.ok ? "aplicada" : `falhou (${set.status})`}.`,
+    );
+    return { webhook_ok: set.ok, webhook_corrigido: set.ok };
+  } catch (err) {
+    console.warn("[mob-whatsapp] Falha ao conferir webhook:", err);
+    return { webhook_ok: false, webhook_corrigido: false };
   }
 }
 
@@ -207,14 +258,14 @@ serve(async (req) => {
   try {
     // ---------- STATUS ----------
     if (action === "status") {
-      const existe = await instanciaExiste(baseUrl, apiKey);
-      if (existe === null) {
+      const info = await instanciaInfo(baseUrl, apiKey);
+      if (info === null) {
         return jsonResponse({
           success: false,
           error: "Não foi possível falar com o servidor Evolution. Tente novamente.",
         });
       }
-      if (!existe) {
+      if (!info.existe) {
         await salvarWhatsapp(supabase, whatsapp, { conectado: false });
         return jsonResponse({
           success: true,
@@ -225,6 +276,7 @@ serve(async (req) => {
           numero_central: whatsapp.numero_central,
           numero_conectado: null,
           qr_code: null,
+          webhook_ok: false,
         });
       }
       const stateCall = await evo(
@@ -239,27 +291,36 @@ serve(async (req) => {
         });
       }
       const estado = extrairEstado(stateCall);
-      const conectado = estado === "open";
+      // Saúde real: connectionState E fetchInstances precisam dizer "open".
+      // Divergência = sessão travada/zumbi — não mostrar "Conectado".
+      const divergente =
+        info.connectionStatus !== "" && info.connectionStatus !== estado;
+      const conectado = estado === "open" && !divergente;
+      const webhook = await garantirWebhook(baseUrl, apiKey, webhookUrl);
       const numeroConectado = conectado
-        ? numeroDeJid(extrairOwnerJid(stateCall))
+        ? numeroDeJid(extrairOwnerJid(stateCall) ?? info.ownerJid)
         : null;
       await salvarWhatsapp(supabase, whatsapp, { conectado });
       return jsonResponse({
         success: true,
         existe: true,
         conectado,
-        estado: estado || "desconhecido",
+        estado: divergente ? "instavel" : estado || "desconhecido",
+        estado_evolution: estado,
+        connection_status: info.connectionStatus,
         instancia: INSTANCE_NAME,
         numero_central: whatsapp.numero_central,
         numero_conectado: numeroConectado,
         qr_code: null,
+        ...webhook,
       });
     }
 
     // ---------- CONNECT ----------
     if (action === "connect") {
       // A instância já existe? Reaproveita e gera um QR novo.
-      const existe = await instanciaExiste(baseUrl, apiKey);
+      const info = await instanciaInfo(baseUrl, apiKey);
+      const existe = info?.existe ?? null;
       if (existe === null) {
         return jsonResponse({
           success: false,
@@ -276,6 +337,7 @@ serve(async (req) => {
           const estado = extrairEstado(connectCall);
           if (estado === "open") {
             const numeroConectado = numeroDeJid(extrairOwnerJid(connectCall));
+            await garantirWebhook(baseUrl, apiKey, webhookUrl);
             await salvarWhatsapp(supabase, whatsapp, { conectado: true });
             return jsonResponse({
               success: true,
@@ -396,28 +458,48 @@ serve(async (req) => {
     }
 
     // ---------- DISCONNECT ----------
-    const logoutCall = await evo(
+    // Logout simples não basta em sessão travada: verifica e escala
+    // (restart + logout, por fim apagar a instância — o connect recria).
+    let logoutCall = await evo(
       baseUrl,
       apiKey,
       `/instance/logout/${INSTANCE_NAME}`,
       { method: "DELETE" },
     );
     if (!logoutCall.ok && logoutCall.status !== 404) {
-      return jsonResponse({
-        success: false,
-        error: friendlyEvolutionError(logoutCall.status, logoutCall.text),
+      console.warn(`[mob-whatsapp] logout falhou (${logoutCall.status}); tentando restart.`);
+    }
+    const aindaAberta = async () => {
+      try {
+        const c = await evo(baseUrl, apiKey, `/instance/connectionState/${INSTANCE_NAME}`);
+        return c.ok && extrairEstado(c) === "open";
+      } catch {
+        return false;
+      }
+    };
+    if (await aindaAberta()) {
+      await evo(baseUrl, apiKey, `/instance/restart/${INSTANCE_NAME}`, { method: "POST" })
+        .catch(() => null);
+      await new Promise((r) => setTimeout(r, 2000));
+      logoutCall = await evo(baseUrl, apiKey, `/instance/logout/${INSTANCE_NAME}`, {
+        method: "DELETE",
       });
     }
+    // Sem apagar a instância: se mesmo após restart+logout ela seguir
+    // "open", devolve estado instavel para o painel mostrar o problema.
+    const existe = true;
+    const travada = await aindaAberta();
     await salvarWhatsapp(supabase, whatsapp, { conectado: false });
     return jsonResponse({
       success: true,
-      existe: true,
-      conectado: false,
-      estado: "disconnected",
+      existe,
+      conectado: travada,
+      estado: travada ? "instavel" : "disconnected",
       instancia: INSTANCE_NAME,
       numero_central: whatsapp.numero_central,
       numero_conectado: null,
       qr_code: null,
+      webhook_ok: false,
     });
   } catch (err) {
     console.error("[mob-whatsapp] Error:", err);

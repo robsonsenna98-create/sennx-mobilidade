@@ -81,9 +81,19 @@ serve(async (req) => {
     const payload: EvolutionWebhookPayload = await req.json();
     console.log(`[mob-webhook] Event: ${payload.event}, Instance: ${payload.instance}`);
 
+    if (payload.event === "connection.update") {
+      // Mantém mob_config.whatsapp.conectado igual à conexão real, para o
+      // painel não mostrar "Conectado" com a sessão caída/travada.
+      const estado = payload.data?.state ?? payload.data?.status ?? "";
+      const { data: atual } = await supabase
+        .from("mob_config").select("value").eq("key", "whatsapp").maybeSingle();
+      await supabase.from("mob_config").upsert({
+        key: "whatsapp",
+        value: { ...(atual?.value ?? {}), instancia: "sennx-mobilidade", conectado: estado === "open" },
+      });
+      return jsonResponse({ success: true, estado });
+    }
     if (payload.event !== "messages.upsert") {
-      // Outros eventos (connection.update, qrcode.updated etc.) não interessam
-      // ao MVP: só logamos e respondemos 200.
       return jsonResponse({ success: true, ignored: payload.event });
     }
 
