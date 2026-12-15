@@ -103,6 +103,16 @@ const calcularCorridaTool = {
   },
 };
 
+
+const salvarNomeClienteTool = {
+  type: "function",
+  function: {
+    name: "salvar_nome_cliente",
+    description: "Salvar na ficha do cliente o nome que ele informou (cadastro automático). Use assim que o cliente disser o nome, se a ficha ainda não tiver nome.",
+    parameters: { type: "object", properties: { nome: { type: "string", description: "Nome informado pelo cliente" } }, required: ["nome"] },
+  },
+};
+
 const verificarDisponibilidadeTool = {
   type: "function",
   function: {
@@ -214,7 +224,7 @@ const STATUS_ATIVOS = [
   "em_andamento",
 ];
 
-function buildSystemPrompt(tarifa: any, estado: any, nome: string | null, jaSaudouHistorico = false): string {
+function buildSystemPrompt(tarifa: any, estado: any, nome: string | null, jaSaudouHistorico = false, ficha: any = null): string {
   const taxaNoturnaLinha = Number(tarifa.taxa_noturna_pct ?? 0) > 0
     ? `- Taxa noturna: entre 22:00 e 05:59 pode haver acréscimo de ${Number(tarifa.taxa_noturna_pct)}% no preço calculado. Quem aplica e informa é a tool calcular_corrida (taxa_noturna: true); só avise se ela informar.`
     : "";
@@ -256,8 +266,11 @@ ESTILO WHATSAPP:
 - Status: chame consultar_status. Cancelar: chame cancelar_corrida. Pediu humano: diga que um atendente da central assume.
 - Corrida concluída/cancelada e novo pedido: comece um pedido novo, sem misturar dados da corrida anterior.
 
-Estado atual da conversa (JSON): ${JSON.stringify(estado ?? {})}
-Nome do passageiro: ${nome ?? "não informado"}.`;
+FICHA DO CLIENTE (cadastro automático pelo telefone do WhatsApp):
+- Nome: ${nome ?? "não informado — na primeira mensagem pergunte como pode chamá-lo e salve com salvar_nome_cliente; não repita o cadastro depois"}.
+- Corridas anteriores: ${ficha?.totalCorridas ?? 0}${ficha?.totalCorridas > 0 ? " (cliente recorrente: cumprimente pelo nome, sem pedir cadastro de novo)" : ""}.
+- Endereço de origem frequente: ${ficha?.origemFrequente ?? "nenhum ainda"}${ficha?.origemFrequente ? " — se ele não disser a origem, pergunte se sai de lá de novo" : ""}.
+Estado atual da conversa (JSON): ${JSON.stringify(estado ?? {})}`;
 }
 
 function parseLocalizacao(valor: string): { lat: number; lng: number } | string {
@@ -330,11 +343,13 @@ serve(async (req) => {
   const naoAutenticado = await exigirAutenticado(req, supabase);
   if (naoAutenticado) return naoAutenticado;
   const geminiApiKey = Deno.env.get("GEMINI_API_KEY");
+  let conversaId: string | undefined;
+  let telefone: string | undefined;
 
   try {
     const body = await req.json();
-    const conversaId: string | undefined = body?.conversa_id;
-    const telefone: string | undefined = body?.telefone;
+    conversaId = body?.conversa_id;
+    telefone = body?.telefone;
     if (!conversaId || !telefone) {
       return jsonResponse({ error: "conversa_id e telefone são obrigatórios" }, 400);
     }
@@ -359,6 +374,26 @@ serve(async (req) => {
         .eq("id", conversa.passageiro_id)
         .maybeSingle();
       passageiro = data;
+    }
+
+    // Ficha do cliente: histórico + origem frequente (cadastro automático).
+    let ficha: any = { totalCorridas: 0, origemFrequente: null };
+    if (passageiro?.id) {
+      const { data: corridasCliente } = await supabase
+        .from("mob_corridas")
+        .select("origem_texto, status, created_at")
+        .eq("passageiro_id", passageiro.id)
+        .order("created_at", { ascending: false })
+        .limit(50);
+      const lista = corridasCliente ?? [];
+      const contagem = new Map<string, number>();
+      for (const c of lista) {
+        if (c.origem_texto && !String(c.origem_texto).startsWith("LOCALIZACAO")) {
+          contagem.set(c.origem_texto, (contagem.get(c.origem_texto) ?? 0) + 1);
+        }
+      }
+      const frequente = [...contagem.entries()].sort((a, b) => b[1] - a[1])[0];
+      ficha = { totalCorridas: lista.length, origemFrequente: frequente?.[0] ?? null, ultimaCorrida: lista[0]?.created_at ?? null };
     }
 
     const config = await getMobConfig(supabase);
@@ -418,6 +453,7 @@ serve(async (req) => {
     }
 
     const tools = [
+      salvarNomeClienteTool,
       calcularCorridaTool,
       verificarDisponibilidadeTool,
       confirmarCorridaTool,
@@ -427,7 +463,7 @@ serve(async (req) => {
     ];
 
     // 3. Primeira chamada ao Gemini.
-    let aiMessage = await callGemini(geminiApiKey, buildSystemPrompt(tarifa, estado, passageiro?.nome, messages.some((m: any) => m.role === "assistant")), messages, tools);
+    let aiMessage = await callGemini(geminiApiKey, buildSystemPrompt(tarifa, estado, passageiro?.nome, messages.some((m: any) => m.role === "assistant"), ficha), messages, tools);
     let replyText = aiMessage?.content ?? "";
 
     // 4. Executa tool calls (no máximo 2 rodadas).
@@ -459,7 +495,7 @@ serve(async (req) => {
           content: JSON.stringify(result.data),
         });
       }
-      aiMessage = await callGemini(geminiApiKey, buildSystemPrompt(tarifa, estado, passageiro?.nome, messages.some((m: any) => m.role === "assistant")), messages, tools);
+      aiMessage = await callGemini(geminiApiKey, buildSystemPrompt(tarifa, estado, passageiro?.nome, messages.some((m: any) => m.role === "assistant"), ficha), messages, tools);
       replyText = aiMessage?.content ?? replyText;
     }
 
@@ -489,6 +525,19 @@ serve(async (req) => {
   } catch (error) {
     console.error("[mob-orchestrator] Error:", error);
     const message = error instanceof Error ? error.message : "Unknown error";
+    // NUNCA deixar o cliente no vácuo: se a IA falhar (ex.: limite do
+    // Gemini), enfileira resposta curta pedindo para repetir. Sem isto,
+    // qualquer erro do Gemini = Eva muda (diagnóstico 2026-12-15).
+    if (conversaId && telefone) {
+      const fallbackReply =
+        "Oi! Sou a Eva da Sennx Mobilidade 🚗 Tive um probleminha agora — pode me mandar de novo de onde você quer sair e para onde vai?";
+      try {
+        await enqueueMessage(supabase, telefone, fallbackReply, {});
+        await saveOutgoing(supabase, conversaId, fallbackReply);
+      } catch (e) {
+        console.error("[mob-orchestrator] Fallback também falhou:", e);
+      }
+    }
     return jsonResponse({ error: message }, 500);
   }
 });
@@ -498,6 +547,7 @@ async function callGemini(
   systemPrompt: string,
   messages: any[],
   tools: any[],
+  tentativa = 0,
 ): Promise<any> {
   const res = await fetch(GEMINI_AI_URL, {
     method: "POST",
@@ -514,6 +564,11 @@ async function callGemini(
   if (!res.ok) {
     const text = await res.text();
     console.error("[mob-orchestrator] Gemini error:", res.status, text.substring(0, 500));
+    // Uma retentativa em limite/instabilidade transitória (429/5xx).
+    if ((res.status === 429 || res.status >= 500) && tentativa < 1) {
+      await new Promise((r) => setTimeout(r, 3000));
+      return callGemini(apiKey, systemPrompt, messages, tools, tentativa + 1);
+    }
     throw new Error(`Gemini error: ${res.status}`);
   }
   const data = await res.json();
@@ -810,6 +865,17 @@ async function executeTool(
   ctx: ToolCtx,
 ): Promise<{ data: any; estado: any }> {
   const estado = { ...ctx.estado };
+
+  if (name === "salvar_nome_cliente") {
+    const nomeCliente = String(args.nome ?? "").trim().slice(0, 80);
+    if (!nomeCliente) return { estado, data: { ok: false, erro: "nome_vazio" } };
+    const pass = await garantirPassageiro(supabase, ctx);
+    if (!pass.id) return { estado, data: { ok: false, erro: "erro_passageiro", detalhe: pass.erro } };
+    const { error } = await supabase.from("mob_passageiros").update({ nome: nomeCliente, updated_at: new Date().toISOString() }).eq("id", pass.id);
+    if (error) return { estado, data: { ok: false, erro: "erro_salvar_nome", detalhe: error.message } };
+    if (ctx.passageiro) ctx.passageiro.nome = nomeCliente;
+    return { estado, data: { ok: true, nome: nomeCliente, detalhe: "Nome salvo na ficha do cliente. Continue o atendimento chamando pelo nome, sem pedir cadastro de novo." } };
+  }
 
   if (name === "calcular_corrida") {
     const origem = parseLocalizacao(String(args.origem ?? ""));

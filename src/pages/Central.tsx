@@ -116,6 +116,7 @@ type Aba =
   | 'dashboard'
   | 'ao-vivo'
   | 'motoristas'
+  | 'clientes'
   | 'cadastro-motoristas'
   | 'historico'
   | 'aprovacao'
@@ -129,6 +130,7 @@ const ABAS: { id: Aba; rotulo: string; icone: React.ReactNode }[] = [
   { id: 'dashboard', rotulo: 'Dashboard', icone: <LayoutDashboard className="h-4 w-4" /> },
   { id: 'ao-vivo', rotulo: 'Corridas ao vivo', icone: <CarTaxiFront className="h-4 w-4" /> },
   { id: 'motoristas', rotulo: 'Motoristas', icone: <Car className="h-4 w-4" /> },
+  { id: 'clientes', rotulo: 'Clientes', icone: <Users className="h-4 w-4" /> },
   { id: 'cadastro-motoristas', rotulo: 'Cadastro de motoristas', icone: <UserPlus className="h-4 w-4" /> },
   { id: 'historico', rotulo: 'Histórico', icone: <Clock className="h-4 w-4" /> },
   { id: 'aprovacao', rotulo: 'Aprovação de motoristas', icone: <UserCheck className="h-4 w-4" /> },
@@ -182,6 +184,20 @@ async function buscarHistorico(): Promise<Corrida[]> {
     .limit(300);
   if (error) throw error;
   return (data ?? []) as unknown as Corrida[];
+}
+
+
+interface ClienteFicha { id: string; nome: string | null; telefone: string; created_at: string; corridas: Corrida[]; }
+async function buscarClientes(): Promise<ClienteFicha[]> {
+  const { data, error } = await supabase.from('mob_passageiros').select('id, nome, telefone, created_at').order('created_at', { ascending: false }).limit(300);
+  if (error) throw error;
+  const clientes = (data ?? []) as any[];
+  if (!clientes.length) return [];
+  const { data: corridas, error: e2 } = await supabase.from('mob_corridas')
+    .select('*, mob_motoristas(nome, carro_modelo, carro_cor, carro_placa)')
+    .in('passageiro_id', clientes.map((c) => c.id)).order('created_at', { ascending: false }).limit(1000);
+  if (e2) throw e2;
+  return clientes.map((c) => ({ ...c, corridas: ((corridas ?? []) as any[]).filter((r) => r.passageiro_id === c.id) }));
 }
 
 async function buscarResumoDia(): Promise<Corrida[]> {
@@ -686,6 +702,12 @@ export default function Central() {
     queryFn: buscarHistorico,
     enabled: autenticado === true && aba === 'historico',
   });
+  const clientes = useQuery({
+    queryKey: ['mob-clientes'],
+    queryFn: buscarClientes,
+    enabled: autenticado === true && aba === 'clientes',
+  });
+  const [clienteAbertoId, setClienteAbertoId] = useState<string | null>(null);
   const resumo = useQuery({
     queryKey: ['mob-resumo-dia'],
     queryFn: buscarResumoDia,
@@ -2505,6 +2527,49 @@ export default function Central() {
                   </div>
                 </div>
               ))}
+            </div>
+          </section>
+        )}
+
+        {aba === 'clientes' && (
+          <section>
+            <h2 className="mb-1 text-xl font-bold tracking-tight">Clientes</h2>
+            <p className="mb-4 text-sm text-muted-foreground">Ficha criada automaticamente quando o cliente chama no WhatsApp: nome, telefone, endereço frequente e histórico de corridas.</p>
+            {clientes.isLoading && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Carregando clientes…</p>}
+            {clientes.isError && <p className="text-sm text-destructive">Erro ao carregar clientes: {(clientes.error as Error).message}</p>}
+            {clientes.data && clientes.data.length === 0 && <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-8 text-center text-sm text-muted-foreground">Nenhum cliente ainda — a ficha nasce sozinha na primeira conversa com a Eva.</p>}
+            <div className="grid gap-3 lg:grid-cols-2">
+              {(clientes.data ?? []).map((c) => {
+                const origens = new Map<string, number>();
+                c.corridas.forEach((r: any) => { if (r.origem_texto) origens.set(r.origem_texto, (origens.get(r.origem_texto) ?? 0) + 1); });
+                const frequente = [...origens.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+                const aberto = clienteAbertoId === c.id;
+                return (
+                  <div key={c.id} className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-medium">{c.nome || 'Sem nome ainda'}</p>
+                      <span className="rounded-full bg-teal-500/10 px-2.5 py-1 text-xs font-medium text-teal-700 dark:text-teal-300">{c.corridas.length} corrida{c.corridas.length === 1 ? '' : 's'}</span>
+                    </div>
+                    <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground"><Phone className="h-3.5 w-3.5" /> {maskTelefone(c.telefone)}</p>
+                    {frequente && <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground"><MapPin className="h-3.5 w-3.5" /> Sai geralmente de: {frequente}</p>}
+                    <p className="mt-1 text-xs text-muted-foreground">Cliente desde {formatDateTime(c.created_at)}{c.corridas[0] ? ` · última corrida ${formatDateTime(c.corridas[0].created_at)}` : ''}</p>
+                    <button type="button" onClick={() => setClienteAbertoId(aberto ? null : c.id)} className="mt-3 rounded-xl bg-gradient-to-r from-teal-500 to-blue-600 px-3.5 py-2 text-sm font-medium text-white shadow">
+                      {aberto ? 'Fechar histórico' : 'Ver histórico'}
+                    </button>
+                    {aberto && (
+                      <div className="mt-3 grid gap-2">
+                        {c.corridas.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma corrida ainda.</p>}
+                        {c.corridas.map((r: any) => (
+                          <div key={r.id} className="rounded-2xl border border-border/60 bg-background/60 p-3 text-sm">
+                            <p className="font-medium">{r.origem_texto} → {r.destino_texto}</p>
+                            <p className="text-muted-foreground">{formatDateTime(r.created_at)} · {statusLabel(r.status)}{r.preco != null ? ` · ${formatBRL(Number(r.preco))}` : ''}{r.mob_motoristas?.nome ? ` · ${r.mob_motoristas.nome}` : ''}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </section>
         )}
