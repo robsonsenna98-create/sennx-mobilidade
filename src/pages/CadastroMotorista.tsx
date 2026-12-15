@@ -129,7 +129,7 @@ export default function CadastroMotorista() {
       </div>
       <div className="w-full max-w-lg">
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
+          <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-[1.3rem] bg-gradient-to-br from-teal-500 to-sky-600 text-white shadow-xl shadow-teal-600/35">
             <CarTaxiFront className="h-8 w-8" />
           </div>
           <h1 className="text-xl font-bold">Sennx Mobilidade</h1>
@@ -140,7 +140,7 @@ export default function CadastroMotorista() {
 
         <form
           onSubmit={handleSubmit}
-          className="rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8"
+          className="rounded-[2rem] border border-border/70 bg-card/90 p-6 shadow-[0_25px_60px_-20px_rgba(13,148,136,0.45)] backdrop-blur sm:p-8"
         >
           <h2 className="flex items-center gap-2 text-lg font-semibold">
             <UserPlus className="h-5 w-5 text-primary" />
@@ -159,7 +159,7 @@ export default function CadastroMotorista() {
                 placeholder="Seu nome completo"
                 value={form.nome}
                 onChange={(e) => set('nome', e.target.value)}
-                className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
               />
             </label>
 
@@ -171,7 +171,7 @@ export default function CadastroMotorista() {
                 placeholder="(28) 99999-9999"
                 value={form.telefone}
                 onChange={(e) => set('telefone', e.target.value)}
-                className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
               />
             </label>
 
@@ -184,7 +184,7 @@ export default function CadastroMotorista() {
                   placeholder="000.000.000-00"
                   value={form.cpf}
                   onChange={(e) => set('cpf', e.target.value)}
-                  className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                 />
               </label>
               <label className="block text-sm font-medium">
@@ -195,7 +195,7 @@ export default function CadastroMotorista() {
                   placeholder="Número da CNH"
                   value={form.cnh}
                   onChange={(e) => set('cnh', e.target.value)}
-                  className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                 />
               </label>
             </div>
@@ -208,7 +208,7 @@ export default function CadastroMotorista() {
                 placeholder="Ex.: Onix, HB20, Gol"
                 value={form.carroModelo}
                 onChange={(e) => set('carroModelo', e.target.value)}
-                className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
               />
             </label>
 
@@ -220,7 +220,7 @@ export default function CadastroMotorista() {
                   placeholder="Ex.: Branco"
                   value={form.carroCor}
                   onChange={(e) => set('carroCor', e.target.value)}
-                  className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                 />
               </label>
               <label className="block text-sm font-medium">
@@ -244,7 +244,7 @@ export default function CadastroMotorista() {
                   placeholder="2020"
                   value={form.carroAno}
                   onChange={(e) => set('carroAno', e.target.value)}
-                  className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                 />
               </label>
             </div>
@@ -256,7 +256,7 @@ export default function CadastroMotorista() {
                 placeholder="CPF, e-mail, telefone ou chave aleatória"
                 value={form.pixChave}
                 onChange={(e) => set('pixChave', e.target.value)}
-                className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
               />
             </label>
 
@@ -268,7 +268,7 @@ export default function CadastroMotorista() {
                 placeholder="Ex.: Centro"
                 value={form.bairroBase}
                 onChange={(e) => set('bairroBase', e.target.value)}
-                className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
               />
             </label>
           </div>
@@ -286,7 +286,7 @@ export default function CadastroMotorista() {
           <button
             type="submit"
             disabled={enviando}
-            className="mt-6 flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+            className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-600/30 transition hover:brightness-110 active:scale-[0.99] disabled:opacity-60"
           >
             {enviando ? (
               <Loader2 className="h-4 w-4 animate-spin" />

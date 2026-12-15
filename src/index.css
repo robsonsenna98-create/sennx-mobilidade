@@ -5,8 +5,8 @@
 @layer base {
   :root {
     /* Sennx Mobilidade — verde meio azul (teal), tema claro */
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    --background: 180 45% 97%;
+    --foreground: 200 45% 10%;
     --card: 0 0% 100%;
     --card-foreground: 222.2 84% 4.9%;
     --popover: 0 0% 100%;
@@ -21,17 +21,17 @@
     --accent-foreground: 174 72% 22%;
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 0 0% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
+    --border: 185 35% 88%;
+    --input: 185 30% 84%;
     --ring: 174 72% 32%;
-    --radius: 0.5rem;
+    --radius: 1rem;
   }
 
   /* Tema escuro — mesmos tokens, valores para fundo escuro (teal mantido). */
   .dark {
-    --background: 222.2 84% 4.9%;
+    --background: 200 50% 6%;
     --foreground: 210 40% 98%;
-    --card: 222.2 84% 6.5%;
+    --card: 195 45% 9%;
     --card-foreground: 210 40% 98%;
     --popover: 222.2 84% 6.5%;
     --popover-foreground: 210 40% 98%;
@@ -56,8 +56,18 @@
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
+    font-family: Inter, ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background-image:
+      radial-gradient(60rem 30rem at 110% -10%, rgba(14,165,233,.16), transparent 60%),
+      radial-gradient(50rem 26rem at -10% 0%, rgba(20,184,166,.18), transparent 60%);
+    background-attachment: fixed;
   }
+  h1, h2, h3 { letter-spacing: -0.02em; }
+  ::selection { background: rgba(20,184,166,.35); }
+  * { scrollbar-width: thin; scrollbar-color: rgba(13,148,136,.5) transparent; }
+  *::-webkit-scrollbar { width: 8px; height: 8px; }
+  *::-webkit-scrollbar-thumb { background: rgba(13,148,136,.45); border-radius: 999px; }
 }
 
 /* Controles nativos (inputs, barras de rolagem) seguem o tema ativo. */
@@ -89,3 +99,5 @@
 .dark .leaflet-control-attribution a {
   color: #7dd3c8;
 }
+
+@keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }

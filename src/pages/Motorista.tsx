@@ -346,13 +346,13 @@ export default function Motorista() {
           : 'Corrida aceita — dirija-se ao embarque';
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-background p-4">
+    <div className="relative flex min-h-screen items-center justify-center p-4">
       <div className="absolute right-4 top-4">
         <ThemeToggle />
       </div>
       <div className="w-full max-w-lg">
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
+          <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-[1.3rem] bg-gradient-to-br from-teal-500 to-sky-600 text-white shadow-xl shadow-teal-600/35">
             <CarTaxiFront className="h-8 w-8" />
           </div>
           <h1 className="text-xl font-bold">Sennx Mobilidade</h1>
@@ -360,7 +360,7 @@ export default function Motorista() {
         </div>
 
         {fase === 'carregando' && (
-          <div className="flex items-center justify-center gap-2 rounded-2xl border border-border bg-card p-8 text-sm text-muted-foreground">
+          <div className="flex items-center justify-center gap-2 rounded-[2rem] border border-border/70 bg-card/90 p-8 shadow-lg backdrop-blur text-sm text-muted-foreground">
             <Loader2 className="h-5 w-5 animate-spin text-primary" />
             Carregando a oferta…
           </div>
@@ -382,7 +382,7 @@ export default function Motorista() {
         )}
 
         {fase === 'recusada' && (
-          <div className="rounded-2xl border border-border bg-card p-6 text-center">
+          <div className="rounded-[2rem] border border-border/70 bg-card/90 p-6 text-center shadow-[0_25px_60px_-20px_rgba(13,148,136,0.45)] backdrop-blur">
             <ThumbsDown className="mx-auto h-8 w-8 text-muted-foreground" />
             <h2 className="mt-3 font-semibold">Corrida recusada</h2>
             <p className="mt-1 text-sm text-muted-foreground">
@@ -406,7 +406,7 @@ export default function Motorista() {
         )}
 
         {(fase === 'oferta' || fase === 'aceita') && oferta && (
-          <div className="rounded-2xl border border-border bg-card p-6 shadow-sm">
+          <div className="rounded-[2rem] border border-border/70 bg-card/90 p-6 shadow-[0_25px_60px_-20px_rgba(13,148,136,0.45)] backdrop-blur">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span
                 className={cn(
@@ -588,7 +588,7 @@ export default function Motorista() {
                         'Você está a caminho do embarque. O passageiro foi avisado.',
                       )
                     }
-                    className="flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 px-4 py-3.5 text-sm font-semibold text-white shadow-lg shadow-teal-600/30 transition hover:brightness-110 active:scale-[0.99] disabled:opacity-60"
                   >
                     {acaoEmAndamento === 'a_caminho' ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -608,7 +608,7 @@ export default function Motorista() {
                         'Você chegou ao local de embarque. O passageiro foi avisado.',
                       )
                     }
-                    className="flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 px-4 py-3.5 text-sm font-semibold text-white shadow-lg shadow-teal-600/30 transition hover:brightness-110 active:scale-[0.99] disabled:opacity-60"
                   >
                     {acaoEmAndamento === 'cheguei' ? (
                       <Loader2 className="h-4 w-4 animate-spin" />

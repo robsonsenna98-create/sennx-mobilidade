@@ -403,7 +403,7 @@ function CartaoCorrida({
   const mostrarBotaoMapa =
     temGpsMotorista && motoristaLat != null && motoristaLng != null;
   return (
-    <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+    <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -465,7 +465,7 @@ function CartaoCorrida({
         <button
           type="button"
           onClick={() => setAberto((v) => !v)}
-          className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-1.5 text-xs font-medium hover:bg-accent"
+          className="inline-flex items-center gap-1 rounded-full border border-input bg-card/80 px-3.5 py-1.5 text-xs font-medium shadow-sm transition hover:border-teal-400 hover:bg-accent"
         >
           Ver detalhes
           <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', aberto && 'rotate-180')} />
@@ -474,7 +474,7 @@ function CartaoCorrida({
           <button
             type="button"
             onClick={() => setMapaAberto((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-1.5 text-xs font-medium hover:bg-accent"
+            className="inline-flex items-center gap-1 rounded-full border border-input bg-card/80 px-3.5 py-1.5 text-xs font-medium shadow-sm transition hover:border-teal-400 hover:bg-accent"
           >
             <MapPin className="h-3.5 w-3.5" />
             {mapaAberto ? 'Fechar mapa' : 'Ver no mapa'}
@@ -490,7 +490,7 @@ function CartaoCorrida({
                 : undefined
             }
             onClick={() => onRedistribuir(corrida)}
-            className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-60"
+            className="inline-flex items-center gap-1 rounded-full border border-input bg-card/80 px-3.5 py-1.5 text-xs font-medium shadow-sm transition hover:border-teal-400 hover:bg-accent disabled:opacity-60"
           >
             <ArrowLeftRight className="h-3.5 w-3.5" />
             Redistribuir
@@ -1531,11 +1531,11 @@ export default function Central() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      <header className="sticky top-0 z-10 border-b border-border bg-card/95 backdrop-blur">
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-20 border-b border-teal-900/10 bg-card/80 shadow-[0_8px_30px_-18px_rgba(13,148,136,0.55)] backdrop-blur-xl dark:border-white/10">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3">
           <div className="flex items-center gap-2">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-500 to-sky-600 text-white shadow-lg shadow-teal-600/30">
               <CarTaxiFront className="h-5 w-5" />
             </span>
             <div>
@@ -1555,7 +1555,7 @@ export default function Central() {
             <button
               type="button"
               onClick={sair}
-              className="inline-flex items-center gap-1.5 rounded-md border border-input px-3 py-1.5 text-sm hover:bg-accent"
+              className="inline-flex items-center gap-1.5 rounded-full border border-input bg-card/80 px-3.5 py-1.5 text-sm shadow-sm transition hover:border-teal-400 hover:bg-accent"
             >
               <LogOut className="h-4 w-4" />
               Sair
@@ -1563,7 +1563,7 @@ export default function Central() {
           </div>
         </div>
 
-        <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 pb-2">
+        <nav className="mx-auto flex max-w-6xl gap-1.5 overflow-x-auto px-4 pb-3">
           {ABAS.map((a) => (
             <button
               key={a.id}
@@ -1574,9 +1574,9 @@ export default function Central() {
                 setErroGeral(null);
               }}
               className={cn(
-                'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium',
+                'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-medium transition duration-200',
                 aba === a.id
-                  ? 'bg-primary text-primary-foreground'
+                  ? 'bg-gradient-to-r from-teal-600 to-sky-600 text-white shadow-lg shadow-teal-600/30'
                   : 'text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
             >
@@ -1587,7 +1587,7 @@ export default function Central() {
         </nav>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6">
+      <main className="mx-auto max-w-6xl animate-[fadeUp_.45s_ease_both] px-4 py-6">
         {operacaoBloqueada && (
           <div className="mb-4 flex items-start gap-2 rounded-md border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-950/70 px-3 py-2 text-sm font-medium text-red-800 dark:text-red-200">
             <Ban className="mt-0.5 h-4 w-4 shrink-0" />
@@ -1618,11 +1618,13 @@ export default function Central() {
 
         {aba === 'dashboard' && (
           <section>
-            <h2 className="mb-1 text-lg font-semibold">Painel da Central • Visão do Cliente</h2>
-            <p className="mb-4 text-sm text-muted-foreground">
+            <div className="mb-5 overflow-hidden rounded-[2rem] bg-gradient-to-r from-teal-600 via-teal-500 to-sky-600 p-6 text-white shadow-xl shadow-teal-600/25">
+            <h2 className="mb-1 text-2xl font-bold tracking-tight">Painel da Central • Visão do Cliente</h2>
+            <p className="text-sm text-teal-50/90">
               {config.data?.cobertura.cidade ?? 'Central de corridas'} · visão do dia da empresa:
               corridas, receita e motoristas.
             </p>
+            </div>
             {(dashboardCorridas.isLoading || online.isLoading) && (
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" /> Carregando dashboard…
@@ -1636,9 +1638,9 @@ export default function Central() {
             {dashboardCorridas.data && (
               <>
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                  <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                     <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-100 dark:bg-teal-900/50 text-teal-700 dark:text-teal-300">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-100 to-sky-100 text-teal-700 shadow-inner dark:from-teal-900/60 dark:to-sky-900/60 dark:text-teal-300">
                         <CarTaxiFront className="h-5 w-5" />
                       </span>
                       Corridas hoje
@@ -1650,9 +1652,9 @@ export default function Central() {
                         : 'nenhuma corrida nas últimas 2h'}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                  <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                     <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-100 dark:bg-teal-900/50 text-teal-700 dark:text-teal-300">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-100 to-sky-100 text-teal-700 shadow-inner dark:from-teal-900/60 dark:to-sky-900/60 dark:text-teal-300">
                         <Wallet className="h-5 w-5" />
                       </span>
                       Receita hoje
@@ -1666,9 +1668,9 @@ export default function Central() {
                         : 'sem receita ontem para comparar'}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                  <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                     <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-100 dark:bg-teal-900/50 text-teal-700 dark:text-teal-300">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-100 to-sky-100 text-teal-700 shadow-inner dark:from-teal-900/60 dark:to-sky-900/60 dark:text-teal-300">
                         <Users className="h-5 w-5" />
                       </span>
                       Motoristas
@@ -1682,7 +1684,7 @@ export default function Central() {
 
                 <div className="mt-4 grid gap-4 lg:grid-cols-2">
                   <div className="space-y-4">
-                    <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                       <div className="mb-3 flex items-center justify-between gap-2">
                         <h3 className="flex items-center gap-2 font-semibold">
                           <CarTaxiFront className="h-5 w-5 text-primary" />
@@ -1697,7 +1699,7 @@ export default function Central() {
                         </button>
                       </div>
                       {dashboard.recentes.length === 0 ? (
-                        <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                        <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-6 text-center dark:border-teal-800 text-sm text-muted-foreground">
                           Nenhuma corrida registrada neste mês.
                         </p>
                       ) : (
@@ -1729,7 +1731,7 @@ export default function Central() {
                       )}
                     </div>
 
-                    <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                       <div className="mb-3 flex items-center justify-between gap-2">
                         <h3 className="flex items-center gap-2 font-semibold">
                           <Wallet className="h-5 w-5 text-primary" />
@@ -1740,7 +1742,7 @@ export default function Central() {
                         </span>
                       </div>
                       {tarifasDashboard.length === 0 ? (
-                        <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                        <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-6 text-center dark:border-teal-800 text-sm text-muted-foreground">
                           Nenhuma tarifa fixa ativa. Cadastre os preços por bairro em
                           Configurações.
                         </p>
@@ -1779,7 +1781,7 @@ export default function Central() {
                   </div>
 
                   <div className="space-y-4">
-                    <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                       <div className="mb-3 flex items-center justify-between gap-2">
                         <h3 className="flex items-center gap-2 font-semibold">
                           <Users className="h-5 w-5 text-primary" />
@@ -1790,7 +1792,7 @@ export default function Central() {
                         </span>
                       </div>
                       {(online.data ?? []).length === 0 ? (
-                        <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                        <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-6 text-center dark:border-teal-800 text-sm text-muted-foreground">
                           Nenhum motorista aprovado cadastrado.
                         </p>
                       ) : (
@@ -1837,7 +1839,7 @@ export default function Central() {
                       )}
                     </div>
 
-                    <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                       <h3 className="mb-3 flex items-center gap-2 font-semibold">
                         <MapPin className="h-5 w-5 text-primary" />
                         Mapa ao vivo
@@ -1915,7 +1917,7 @@ export default function Central() {
               </p>
             )}
             {aoVivo.data && aoVivo.data.length === 0 && (
-              <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+              <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-8 text-center dark:border-teal-800 text-sm text-muted-foreground">
                 Nenhuma corrida ativa no momento.
               </p>
             )}
@@ -1943,7 +1945,7 @@ export default function Central() {
               ))}
             </div>
             {redistribuirCorrida && (
-              <div className="mt-4 rounded-xl border border-border bg-card p-4 shadow-sm">
+              <div className="mt-4 rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                 <h3 className="flex items-center gap-2 font-medium">
                   <ArrowLeftRight className="h-4 w-4 text-primary" />
                   Redistribuir corrida
@@ -1959,7 +1961,7 @@ export default function Central() {
                     <select
                       value={redistribuirMotoristaId}
                       onChange={(e) => setRedistribuirMotoristaId(e.target.value)}
-                      className="mt-1 rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      className="mt-1 rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                     >
                       <option value="">— escolher motorista —</option>
                       {(online.data ?? []).map((m) => (
@@ -1986,7 +1988,7 @@ export default function Central() {
                         motoristaId: redistribuirMotoristaId,
                       })
                     }
-                    className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-teal-600/25 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
                   >
                     {redistribuir.isPending ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -2032,7 +2034,7 @@ export default function Central() {
 
         {aba === 'motoristas' && (
           <section>
-            <h2 className="mb-4 text-lg font-semibold">
+            <h2 className="mb-4 text-xl font-bold tracking-tight">
               Motoristas ({online.data?.length ?? 0})
             </h2>
             {online.isLoading && (
@@ -2046,7 +2048,7 @@ export default function Central() {
               </p>
             )}
             {online.data && online.data.length === 0 && (
-              <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+              <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-8 text-center dark:border-teal-800 text-sm text-muted-foreground">
                 Nenhum motorista aprovado cadastrado.
               </p>
             )}
@@ -2075,7 +2077,7 @@ export default function Central() {
             )}
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {(online.data ?? []).map((m) => (
-                <div key={m.id} className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div key={m.id} className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                   <div className="flex items-center gap-2">
                     <span className="relative flex h-2.5 w-2.5">
                       <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
@@ -2100,7 +2102,7 @@ export default function Central() {
                     onClick={() =>
                       setMotoristaDetalheId((atual) => (atual === m.id ? null : m.id))
                     }
-                    className="mt-3 inline-flex items-center gap-1 rounded-md border border-input px-3 py-1.5 text-xs font-medium hover:bg-accent"
+                    className="mt-3 inline-flex items-center gap-1 rounded-full border border-input bg-card/80 px-3.5 py-1.5 text-xs font-medium shadow-sm transition hover:border-teal-400 hover:bg-accent"
                   >
                     {motoristaDetalheId === m.id ? 'Fechar detalhes' : 'Ver histórico e faturamento'}
                   </button>
@@ -2108,7 +2110,7 @@ export default function Central() {
               ))}
             </div>
             {motoristaDetalheId && (
-              <div className="mt-4 rounded-xl border border-border bg-card p-4 shadow-sm">
+              <div className="mt-4 rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                 {(() => {
                   const m = (online.data ?? []).find((x) => x.id === motoristaDetalheId);
                   if (!m) return null;
@@ -2141,24 +2143,24 @@ export default function Central() {
                       {corridasMotorista.data && (
                         <>
                           <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                            <div className="rounded-lg border border-border p-3">
+                            <div className="rounded-2xl border border-border/70 bg-card/70 p-4 shadow-sm transition hover:border-teal-300 dark:hover:border-teal-800">
                               <p className="text-xs text-muted-foreground">Corridas (total)</p>
                               <p className="mt-1 text-2xl font-bold">{motoristaDetalhe.total}</p>
                             </div>
-                            <div className="rounded-lg border border-border p-3">
+                            <div className="rounded-2xl border border-border/70 bg-card/70 p-4 shadow-sm transition hover:border-teal-300 dark:hover:border-teal-800">
                               <p className="text-xs text-muted-foreground">Concluídas</p>
                               <p className="mt-1 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
                                 {motoristaDetalhe.concluidas}
                               </p>
                             </div>
-                            <div className="rounded-lg border border-border p-3">
+                            <div className="rounded-2xl border border-border/70 bg-card/70 p-4 shadow-sm transition hover:border-teal-300 dark:hover:border-teal-800">
                               <p className="text-xs text-muted-foreground">Faturamento dele</p>
                               <p className="mt-1 text-2xl font-bold text-primary">
                                 {formatBRL(motoristaDetalhe.receita)}
                               </p>
                               <p className="text-xs text-muted-foreground">Soma das concluídas.</p>
                             </div>
-                            <div className="rounded-lg border border-border p-3">
+                            <div className="rounded-2xl border border-border/70 bg-card/70 p-4 shadow-sm transition hover:border-teal-300 dark:hover:border-teal-800">
                               <p className="text-xs text-muted-foreground">A receber (líquido)</p>
                               <p className="mt-1 text-2xl font-bold">
                                 {formatBRL(motoristaDetalhe.aReceber)}
@@ -2203,7 +2205,7 @@ export default function Central() {
 
         {aba === 'cadastro-motoristas' && (
           <section>
-            <h2 className="mb-1 text-lg font-semibold">Cadastro de motoristas</h2>
+            <h2 className="mb-1 text-xl font-bold tracking-tight">Cadastro de motoristas</h2>
             <p className="mb-4 text-sm text-muted-foreground">
               Cadastre aqui os motoristas da empresa. Quem é cadastrado pela central
               já entra aprovado e passa a receber as ofertas de corrida no WhatsApp
@@ -2212,7 +2214,7 @@ export default function Central() {
 
             <form
               onSubmit={submitMotorista}
-              className="mb-6 rounded-xl border border-border bg-card p-4 shadow-sm"
+              className="mb-6 rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]"
             >
               <h3 className="flex items-center gap-2 font-medium">
                 <UserPlus className="h-4 w-4 text-primary" />
@@ -2227,7 +2229,7 @@ export default function Central() {
                     placeholder="Nome do motorista"
                     value={motoristaForm.nome}
                     onChange={(e) => setMotoristaForm({ ...motoristaForm, nome: e.target.value })}
-                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                   />
                 </label>
                 <label className="block text-sm font-medium">
@@ -2238,7 +2240,7 @@ export default function Central() {
                     placeholder="(28) 99999-9999"
                     value={motoristaForm.telefone}
                     onChange={(e) => setMotoristaForm({ ...motoristaForm, telefone: e.target.value })}
-                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                   />
                 </label>
                 <label className="block text-sm font-medium">
@@ -2249,7 +2251,7 @@ export default function Central() {
                     placeholder="Ex.: Onix, HB20, Gol"
                     value={motoristaForm.carroModelo}
                     onChange={(e) => setMotoristaForm({ ...motoristaForm, carroModelo: e.target.value })}
-                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                   />
                 </label>
                 <label className="block text-sm font-medium">
@@ -2259,7 +2261,7 @@ export default function Central() {
                     placeholder="Ex.: Branco"
                     value={motoristaForm.carroCor}
                     onChange={(e) => setMotoristaForm({ ...motoristaForm, carroCor: e.target.value })}
-                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                   />
                 </label>
                 <label className="block text-sm font-medium">
@@ -2284,7 +2286,7 @@ export default function Central() {
                     placeholder="Ex.: Centro"
                     value={motoristaForm.bairroBase}
                     onChange={(e) => setMotoristaForm({ ...motoristaForm, bairroBase: e.target.value })}
-                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                   />
                   <datalist id="bairros-cadastro">
                     {bairrosSugeridos.map((b) => (
@@ -2300,7 +2302,7 @@ export default function Central() {
                     placeholder="000.000.000-00"
                     value={motoristaForm.cpf}
                     onChange={(e) => setMotoristaForm({ ...motoristaForm, cpf: e.target.value })}
-                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                   />
                 </label>
                 <label className="block text-sm font-medium">
@@ -2311,14 +2313,14 @@ export default function Central() {
                     placeholder="Número da CNH"
                     value={motoristaForm.cnh}
                     onChange={(e) => setMotoristaForm({ ...motoristaForm, cnh: e.target.value })}
-                    className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                    className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                   />
                 </label>
               </div>
               <button
                 type="submit"
                 disabled={cadastrarMotorista.isPending}
-                className="mt-4 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-teal-600/25 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
               >
                 {cadastrarMotorista.isPending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -2343,13 +2345,13 @@ export default function Central() {
               </p>
             )}
             {todosMotoristas.data && todosMotoristas.data.length === 0 && (
-              <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+              <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-8 text-center dark:border-teal-800 text-sm text-muted-foreground">
                 Nenhum motorista cadastrado ainda.
               </p>
             )}
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {(todosMotoristas.data ?? []).map((m) => (
-                <div key={m.id} className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div key={m.id} className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="font-medium">{m.nome}</p>
                     <span
@@ -2411,7 +2413,7 @@ export default function Central() {
 
         {aba === 'historico' && (
           <section>
-            <h2 className="mb-4 text-lg font-semibold">Histórico de corridas</h2>
+            <h2 className="mb-4 text-xl font-bold tracking-tight">Histórico de corridas</h2>
             <div className="mb-4 grid gap-2 rounded-xl border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="relative sm:col-span-2 lg:col-span-1">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -2420,13 +2422,13 @@ export default function Central() {
                   placeholder="Passageiro, telefone, origem, destino…"
                   value={busca}
                   onChange={(e) => setBusca(e.target.value)}
-                  className="w-full rounded-md border border-input bg-background py-2 pl-10 pr-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  className="w-full rounded-xl border border-input bg-background/80 py-3 pl-10 pr-3 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                 />
               </div>
               <select
                 value={filtroStatus}
                 onChange={(e) => setFiltroStatus(e.target.value)}
-                className="rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                className="rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
               >
                 <option value="">Todos os status</option>
                 {STATUS_HISTORICO.map((s) => (
@@ -2440,14 +2442,14 @@ export default function Central() {
                 value={dataInicio}
                 onChange={(e) => setDataInicio(e.target.value)}
                 aria-label="De"
-                className="rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                className="rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
               />
               <input
                 type="date"
                 value={dataFim}
                 onChange={(e) => setDataFim(e.target.value)}
                 aria-label="Até"
-                className="rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                className="rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
               />
             </div>
             {historico.isLoading && (
@@ -2461,7 +2463,7 @@ export default function Central() {
               </p>
             )}
             {historico.data && historicoFiltrado.length === 0 && (
-              <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+              <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-8 text-center dark:border-teal-800 text-sm text-muted-foreground">
                 Nenhuma corrida encontrada com esses filtros.
               </p>
             )}
@@ -2475,7 +2477,7 @@ export default function Central() {
 
         {aba === 'aprovacao' && (
           <section>
-            <h2 className="mb-4 text-lg font-semibold">Aprovação de motoristas</h2>
+            <h2 className="mb-4 text-xl font-bold tracking-tight">Aprovação de motoristas</h2>
             {pendentes.isLoading && (
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" /> Carregando cadastros…
@@ -2487,13 +2489,13 @@ export default function Central() {
               </p>
             )}
             {pendentes.data && pendentes.data.length === 0 && (
-              <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+              <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-8 text-center dark:border-teal-800 text-sm text-muted-foreground">
                 Nenhum cadastro pendente ou bloqueado.
               </p>
             )}
             <div className="grid gap-3 lg:grid-cols-2">
               {(pendentes.data ?? []).map((m) => (
-                <div key={m.id} className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div key={m.id} className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="font-medium">{m.nome}</p>
                     <span
@@ -2577,7 +2579,7 @@ export default function Central() {
 
         {aba === 'agendamentos' && (
           <section>
-            <h2 className="mb-1 text-lg font-semibold">
+            <h2 className="mb-1 text-xl font-bold tracking-tight">
               Agendamentos ({agendadas.data?.length ?? 0})
             </h2>
             <p className="mb-4 text-sm text-muted-foreground">
@@ -2610,7 +2612,7 @@ export default function Central() {
               </p>
             )}
             {agendadas.data && agendadas.data.length === 0 && (
-              <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+              <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-8 text-center dark:border-teal-800 text-sm text-muted-foreground">
                 Nenhuma corrida agendada.
               </p>
             )}
@@ -2643,7 +2645,7 @@ export default function Central() {
 
         {aba === 'financeiro' && (
           <section>
-            <h2 className="mb-1 text-lg font-semibold">Financeiro</h2>
+            <h2 className="mb-1 text-xl font-bold tracking-tight">Financeiro</h2>
             <p className="mb-4 text-sm text-muted-foreground">
               Receita das corridas concluídas, valores a pagar aos motoristas
               (após a taxa da central de {financeiro.taxaPct}%) e despesas dos
@@ -2662,25 +2664,25 @@ export default function Central() {
             {financeiroCorridas.data && (
               <>
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                  <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                     <p className="text-sm text-muted-foreground">Receita — hoje</p>
                     <p className="mt-1 text-3xl font-bold text-primary">
                       {formatBRL(financeiro.totalDia)}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                  <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                     <p className="text-sm text-muted-foreground">Receita — últimos 7 dias</p>
                     <p className="mt-1 text-3xl font-bold text-primary">
                       {formatBRL(financeiro.totalSemana)}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                  <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                     <p className="text-sm text-muted-foreground">Receita — mês</p>
                     <p className="mt-1 text-3xl font-bold text-primary">
                       {formatBRL(financeiro.totalMes)}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                  <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                     <p className="text-sm text-muted-foreground">Lucro líquido — mês</p>
                     <p className="mt-1 text-3xl font-bold text-emerald-600 dark:text-emerald-400">
                       {formatBRL(financeiro.lucroLiquidoMes)}
@@ -2693,11 +2695,11 @@ export default function Central() {
 
                 <h3 className="mb-3 mt-6 font-medium">Receita por motorista (mês)</h3>
                 {financeiro.porMotorista.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                  <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-6 text-center dark:border-teal-800 text-sm text-muted-foreground">
                     Nenhuma corrida concluída neste mês.
                   </p>
                 ) : (
-                  <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+                  <ul className="divide-y divide-border/70 overflow-hidden rounded-3xl border border-border/70 bg-card/90 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur">
                     {financeiro.porMotorista.map((m) => (
                       <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                         <div>
@@ -2721,11 +2723,11 @@ export default function Central() {
 
                 <h3 className="mb-3 mt-6 font-medium">Receita por corrida (concluídas)</h3>
                 {(financeiroCorridas.data ?? []).length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                  <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-6 text-center dark:border-teal-800 text-sm text-muted-foreground">
                     Nenhuma corrida concluída.
                   </p>
                 ) : (
-                  <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+                  <ul className="divide-y divide-border/70 overflow-hidden rounded-3xl border border-border/70 bg-card/90 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur">
                     {(financeiroCorridas.data ?? []).slice(0, 30).map((c) => (
                       <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                         <div className="min-w-0">
@@ -2757,7 +2759,7 @@ export default function Central() {
                       required
                       value={despesaForm.motorista_id}
                       onChange={(e) => setDespesaForm({ ...despesaForm, motorista_id: e.target.value })}
-                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                     >
                       <option value="">— escolher —</option>
                       {(motoristasFinanceiro.data ?? []).map((m) => (
@@ -2775,7 +2777,7 @@ export default function Central() {
                       onChange={(e) =>
                         setDespesaForm({ ...despesaForm, categoria: e.target.value as DespesaCategoria })
                       }
-                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                     >
                       {(Object.keys(DESPESA_CATEGORIAS) as DespesaCategoria[]).map((cat) => (
                         <option key={cat} value={cat}>
@@ -2791,7 +2793,7 @@ export default function Central() {
                       placeholder="Ex.: abastecimento, troca de óleo"
                       value={despesaForm.descricao}
                       onChange={(e) => setDespesaForm({ ...despesaForm, descricao: e.target.value })}
-                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                     />
                   </label>
                   <label className="block text-sm font-medium">
@@ -2803,7 +2805,7 @@ export default function Central() {
                       placeholder="Ex.: 120,00"
                       value={despesaForm.valor}
                       onChange={(e) => setDespesaForm({ ...despesaForm, valor: e.target.value })}
-                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                     />
                   </label>
                   <label className="block text-sm font-medium">
@@ -2813,14 +2815,14 @@ export default function Central() {
                       required
                       value={despesaForm.data}
                       onChange={(e) => setDespesaForm({ ...despesaForm, data: e.target.value })}
-                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                     />
                   </label>
                   <div className="flex items-end sm:col-span-2 lg:col-span-5">
                     <button
                       type="submit"
                       disabled={salvarDespesa.isPending}
-                      className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                      className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-teal-600/25 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
                     >
                       {salvarDespesa.isPending ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -2842,12 +2844,12 @@ export default function Central() {
                   </p>
                 )}
                 {(despesas.data ?? []).length === 0 && !despesas.isLoading && (
-                  <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                  <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-6 text-center dark:border-teal-800 text-sm text-muted-foreground">
                     Nenhuma despesa registrada.
                   </p>
                 )}
                 {(despesas.data ?? []).length > 0 && (
-                  <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+                  <ul className="divide-y divide-border/70 overflow-hidden rounded-3xl border border-border/70 bg-card/90 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur">
                     {(despesas.data ?? []).map((d) => (
                       <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                         <div className="min-w-0">
@@ -2889,14 +2891,14 @@ export default function Central() {
 
         {aba === 'controles' && (
           <section>
-            <h2 className="mb-1 text-lg font-semibold">Controles da central</h2>
+            <h2 className="mb-1 text-xl font-bold tracking-tight">Controles da central</h2>
             <p className="mb-4 text-sm text-muted-foreground">
               Pausar a Eva, acompanhar as conversas do WhatsApp e assumir o
               atendimento quando precisar. Bloquear ou desbloquear motorista
               continua na aba Cadastro de motoristas.
             </p>
 
-            <div className="mb-6 rounded-xl border border-border bg-card p-4 shadow-sm">
+            <div className="mb-6 rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
               <h3 className="flex items-center gap-2 font-medium">
                 <MessageSquare className="h-4 w-4 text-primary" />
                 Eva — atendente automática
@@ -2932,7 +2934,7 @@ export default function Central() {
                     type="button"
                     disabled={alternarEva.isPending}
                     onClick={() => alternarEva.mutate(!evaPausada.data)}
-                    className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-teal-600/25 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
                   >
                     {alternarEva.isPending ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -2961,7 +2963,7 @@ export default function Central() {
               </p>
             )}
             {conversas.data && conversas.data.length === 0 && (
-              <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+              <p className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-8 text-center dark:border-teal-800 text-sm text-muted-foreground">
                 Nenhuma conversa registrada.
               </p>
             )}
@@ -2970,7 +2972,7 @@ export default function Central() {
                 const ultima = ultimaMensagemPorConversa.get(conv.id);
                 const aberta = conversaAbertaId === conv.id;
                 return (
-                  <div key={conv.id} className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                  <div key={conv.id} className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-medium">{conv.telefone}</p>
                       <span
@@ -2996,7 +2998,7 @@ export default function Central() {
                       <button
                         type="button"
                         onClick={() => setConversaAbertaId(aberta ? null : conv.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-1.5 text-xs font-medium hover:bg-accent"
+                        className="inline-flex items-center gap-1 rounded-full border border-input bg-card/80 px-3.5 py-1.5 text-xs font-medium shadow-sm transition hover:border-teal-400 hover:bg-accent"
                       >
                         <MessageSquare className="h-3.5 w-3.5" />
                         {aberta ? 'Fechar conversa' : 'Abrir conversa'}
@@ -3006,7 +3008,7 @@ export default function Central() {
                           type="button"
                           disabled={assumirConversa.isPending}
                           onClick={() => assumirConversa.mutate({ id: conv.id, humano: false })}
-                          className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-60"
+                          className="inline-flex items-center gap-1 rounded-full border border-input bg-card/80 px-3.5 py-1.5 text-xs font-medium shadow-sm transition hover:border-teal-400 hover:bg-accent disabled:opacity-60"
                         >
                           <Play className="h-3.5 w-3.5" />
                           Devolver à Eva
@@ -3068,7 +3070,7 @@ export default function Central() {
 
         {aba === 'config' && (
           <section>
-            <h2 className="mb-4 text-lg font-semibold">Configurações</h2>
+            <h2 className="mb-4 text-xl font-bold tracking-tight">Configurações</h2>
             {config.isLoading && (
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" /> Carregando configurações…
@@ -3085,7 +3087,7 @@ export default function Central() {
                 onSubmit={salvarConfig}
                 className="grid gap-4 lg:grid-cols-2"
               >
-                <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                   <h3 className="font-medium">Tarifa</h3>
                   <p className="mt-1 text-xs text-muted-foreground">
                     Preço = maior entre o mínimo e (base + por km × distância + por minuto ×
@@ -3123,14 +3125,14 @@ export default function Central() {
                               [campo]: Number(e.target.value),
                             })
                           }
-                          className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                          className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                         />
                       </label>
                     ))}
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                   <h3 className="font-medium">Cobertura</h3>
                   <p className="mt-1 text-xs text-muted-foreground">
                     Cidade atendida e bairros cobertos.
@@ -3145,7 +3147,7 @@ export default function Central() {
                         onChange={(e) =>
                           setCoberturaForm({ ...coberturaForm, cidade: e.target.value })
                         }
-                        className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                        className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                       />
                     </label>
                     <label className="block text-sm font-medium">
@@ -3154,7 +3156,7 @@ export default function Central() {
                         rows={5}
                         value={bairrosTexto}
                         onChange={(e) => setBairrosTexto(e.target.value)}
-                        className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                        className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                       />
                     </label>
                     <label className="block text-sm font-medium">
@@ -3164,7 +3166,7 @@ export default function Central() {
                         placeholder="https://seu-app.vercel.app"
                         value={appUrlForm}
                         onChange={(e) => setAppUrlForm(e.target.value)}
-                        className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                        className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                       />
                     </label>
                     <p className="text-xs text-muted-foreground">
@@ -3174,7 +3176,7 @@ export default function Central() {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                   <h3 className="font-medium">WhatsApp</h3>
                   <p className="mt-1 text-xs text-muted-foreground">
                     Número principal da operação e conexão da Eva. É neste número
@@ -3188,7 +3190,7 @@ export default function Central() {
                         placeholder="(28) 99252-9679"
                         value={whatsappForm}
                         onChange={(e) => setWhatsappForm(e.target.value)}
-                        className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                        className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                       />
                     </label>
                     <p className="text-xs text-muted-foreground">
@@ -3235,7 +3237,7 @@ export default function Central() {
                         type="button"
                         disabled={whatsappCarregando}
                         onClick={() => void chamarWhatsapp('connect')}
-                        className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                        className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-teal-600/25 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
                       >
                         {whatsappCarregando ? (
                           <Loader2 className="h-4 w-4 animate-spin" />
@@ -3273,7 +3275,7 @@ export default function Central() {
                     </div>
 
                     {whatsappStatus?.qr_code && (
-                      <div className="rounded-xl border border-dashed border-border p-4 text-center">
+                      <div className="rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-6 text-center dark:border-teal-800">
                         <img
                           src={whatsappStatus.qr_code}
                           alt="QR Code do WhatsApp"
@@ -3293,7 +3295,7 @@ export default function Central() {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                   <h3 className="font-medium">Pagamento Pix</h3>
                   <p className="mt-1 text-xs text-muted-foreground">
                     É o dono da empresa quem cadastra a chave dele. O QR e o
@@ -3307,7 +3309,7 @@ export default function Central() {
                         placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória"
                         value={pixChaveForm}
                         onChange={(e) => setPixChaveForm(e.target.value)}
-                        className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                        className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                       />
                     </label>
                     <label className="block text-sm font-medium">
@@ -3317,7 +3319,7 @@ export default function Central() {
                         placeholder="Nome da empresa"
                         value={pixRecebedorForm}
                         onChange={(e) => setPixRecebedorForm(e.target.value)}
-                        className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                        className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                       />
                     </label>
                     <p className="text-xs text-muted-foreground">
@@ -3331,7 +3333,7 @@ export default function Central() {
                   <button
                     type="submit"
                     disabled={salvandoConfig}
-                    className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-teal-600/25 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
                   >
                     {salvandoConfig ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -3343,7 +3345,7 @@ export default function Central() {
                 </div>
               </form>
 
-              <div className="mt-4 rounded-xl border border-border bg-card p-4 shadow-sm">
+              <div className="mt-4 rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                 <h3 className="font-medium">Preços por bairro</h3>
                 <p className="mt-1 text-xs text-muted-foreground">
                   Preço fixo por trajeto: quando a origem e o destino caírem num par
@@ -3362,7 +3364,7 @@ export default function Central() {
                       placeholder="Ex.: Centro"
                       value={tarifaBairroForm.origem}
                       onChange={(e) => setTarifaBairroForm({ ...tarifaBairroForm, origem: e.target.value })}
-                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                     />
                   </label>
                   <label className="block text-sm font-medium">
@@ -3374,7 +3376,7 @@ export default function Central() {
                       placeholder="Ex.: Pontal"
                       value={tarifaBairroForm.destino}
                       onChange={(e) => setTarifaBairroForm({ ...tarifaBairroForm, destino: e.target.value })}
-                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                     />
                   </label>
                   <datalist id="bairros-tarifa">
@@ -3391,14 +3393,14 @@ export default function Central() {
                       placeholder="Ex.: 15,00"
                       value={tarifaBairroForm.preco}
                       onChange={(e) => setTarifaBairroForm({ ...tarifaBairroForm, preco: e.target.value })}
-                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      className="mt-1.5 w-full rounded-xl border border-input bg-background/80 px-3.5 py-2.5 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                     />
                   </label>
                   <div className="flex items-end gap-2">
                     <button
                       type="submit"
                       disabled={salvarTarifaBairro.isPending}
-                      className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                      className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-teal-600/25 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
                     >
                       {salvarTarifaBairro.isPending ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -3433,7 +3435,7 @@ export default function Central() {
                   </p>
                 )}
                 {tarifasBairro.data && tarifasBairro.data.length === 0 && (
-                  <p className="mt-4 rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                  <p className="mt-4 rounded-3xl border border-dashed border-teal-300/70 bg-card/60 p-6 text-center dark:border-teal-800 text-sm text-muted-foreground">
                     Nenhuma tarifa por bairro cadastrada. Sem tarifa, vale o preço por
                     km/min da Tarifa.
                   </p>
@@ -3500,7 +3502,7 @@ export default function Central() {
             </>
             )}
 
-            <div className="mt-4 rounded-xl border border-border bg-card p-4 shadow-sm">
+            <div className="mt-4 rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
               <h3 className="font-medium">Status da operação</h3>
               <p className="mt-1 text-xs text-muted-foreground">
                 A decisão de bloquear vem da Sennx Evolutia (financeiro, 7 dias de
@@ -3553,7 +3555,7 @@ export default function Central() {
 
         {aba === 'resumo' && (
           <section>
-            <h2 className="mb-4 text-lg font-semibold">Resumo do dia</h2>
+            <h2 className="mb-4 text-xl font-bold tracking-tight">Resumo do dia</h2>
             {resumo.isLoading && (
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" /> Carregando resumo…
@@ -3566,13 +3568,13 @@ export default function Central() {
             )}
             {resumo.data && (
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                   <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
                     <CarTaxiFront className="h-4 w-4" /> Corridas hoje
                   </p>
                   <p className="mt-1 text-3xl font-bold">{resumoDia.total}</p>
                 </div>
-                <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                   <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
                     <Check className="h-4 w-4" /> Concluídas
                   </p>
@@ -3580,7 +3582,7 @@ export default function Central() {
                     {resumoDia.concluidas}
                   </p>
                 </div>
-                <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                   <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
                     <X className="h-4 w-4" /> Canceladas
                   </p>
@@ -3588,7 +3590,7 @@ export default function Central() {
                     {resumoDia.canceladas}
                   </p>
                 </div>
-                <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div className="rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                   <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
                     <Users className="h-4 w-4" /> Valor total do dia
                   </p>

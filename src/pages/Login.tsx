@@ -70,22 +70,22 @@ export default function Login() {
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-background p-4">
+    <div className="relative flex min-h-screen items-center justify-center p-4">
       <div className="absolute right-4 top-4">
         <ThemeToggle />
       </div>
-      <div className="w-full max-w-md">
+      <div className="w-full max-w-md animate-[fadeUp_.5s_ease_both]">
         <div className="mb-8 text-center">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
+          <div className="mx-auto mb-4 flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-[1.4rem] bg-gradient-to-br from-teal-500 to-sky-600 text-white shadow-xl shadow-teal-600/35">
             <CarTaxiFront className="h-9 w-9" />
           </div>
-          <h1 className="text-2xl font-bold">Sennx Mobilidade</h1>
+          <h1 className="bg-gradient-to-r from-teal-700 to-sky-700 bg-clip-text text-3xl font-extrabold tracking-tight text-transparent dark:from-teal-300 dark:to-sky-300">Sennx Mobilidade</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Central de corridas — Marataízes/ES
           </p>
         </div>
 
-        <div className="rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8">
+        <div className="rounded-[2rem] border border-border/70 bg-card/90 p-6 shadow-[0_25px_60px_-20px_rgba(13,148,136,0.45)] backdrop-blur sm:p-8">
           <h2 className="text-lg font-semibold">Entrar na Central</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Use o e-mail e a senha da sua conta Sennx.
@@ -105,7 +105,7 @@ export default function Login() {
                   placeholder="seu@email.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded-md border border-input bg-background py-2 pl-10 pr-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  className="w-full rounded-xl border border-input bg-background/80 py-3 pl-10 pr-3 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                 />
               </div>
             </div>
@@ -123,7 +123,7 @@ export default function Login() {
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-md border border-input bg-background py-2 pl-10 pr-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+                  className="w-full rounded-xl border border-input bg-background/80 py-3 pl-10 pr-3 text-sm shadow-inner outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/20"
                 />
               </div>
             </div>
@@ -141,7 +141,7 @@ export default function Login() {
             <button
               type="submit"
               disabled={carregando}
-              className="flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-sky-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-600/30 transition hover:brightness-110 active:scale-[0.99] disabled:opacity-60"
             >
               {carregando ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

@@ -57,7 +57,7 @@ export default function ThemeToggle() {
       onClick={alternar}
       aria-label={escuro ? 'Mudar para o modo claro' : 'Mudar para o modo escuro'}
       title={escuro ? 'Mudar para o modo claro' : 'Mudar para o modo escuro'}
-      className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-input bg-background text-foreground hover:bg-accent"
+      className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-input bg-card/80 text-foreground shadow-sm transition hover:border-teal-400 hover:bg-accent"
     >
       {escuro ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
     </button>

@@ -237,7 +237,7 @@ export default function Acompanhar() {
       </div>
       <div className="w-full max-w-lg">
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
+          <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-[1.3rem] bg-gradient-to-br from-teal-500 to-sky-600 text-white shadow-xl shadow-teal-600/35">
             <CarTaxiFront className="h-8 w-8" />
           </div>
           <h1 className="text-xl font-bold">Sennx Mobilidade</h1>
@@ -245,14 +245,14 @@ export default function Acompanhar() {
         </div>
 
         {estado === 'carregando' && (
-          <div className="flex items-center justify-center gap-2 rounded-2xl border border-border bg-card p-8 text-sm text-muted-foreground">
+          <div className="flex items-center justify-center gap-2 rounded-[2rem] border border-border/70 bg-card/90 p-8 shadow-lg backdrop-blur text-sm text-muted-foreground">
             <Loader2 className="h-5 w-5 animate-spin text-primary" />
             Carregando a corrida…
           </div>
         )}
 
         {estado === 'nao-encontrada' && (
-          <div className="rounded-2xl border border-border bg-card p-6 text-center">
+          <div className="rounded-[2rem] border border-border/70 bg-card/90 p-6 text-center shadow-[0_25px_60px_-20px_rgba(13,148,136,0.45)] backdrop-blur">
             <AlertCircle className="mx-auto h-8 w-8 text-muted-foreground" />
             <h2 className="mt-3 font-semibold">Corrida não encontrada</h2>
             <p className="mt-1 text-sm text-muted-foreground">
@@ -278,7 +278,7 @@ export default function Acompanhar() {
 
         {estado === 'ok' && dados && (
           <div className="space-y-4">
-            <div className="rounded-2xl border border-border bg-card p-6 shadow-sm">
+            <div className="rounded-[2rem] border border-border/70 bg-card/90 p-6 shadow-[0_25px_60px_-20px_rgba(13,148,136,0.45)] backdrop-blur">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span
                   className={cn(
@@ -412,7 +412,7 @@ export default function Acompanhar() {
 
               {dados.corrida.status === 'concluida' &&
                 dados.pagamento?.meio === 'pix' && (
-                  <div className="mt-5 rounded-xl border border-border bg-card p-4 shadow-sm">
+                  <div className="mt-5 rounded-3xl border border-border/70 bg-card/90 p-5 shadow-[0_10px_35px_-15px_rgba(13,148,136,0.35)] backdrop-blur transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_18px_45px_-15px_rgba(13,148,136,0.45)]">
                     <h3 className="flex items-center gap-2 font-medium">
                       <QrCode className="h-5 w-5 text-primary" />
                       Pagamento via Pix
